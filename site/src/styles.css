@@ -141,12 +141,15 @@ dd { text-align: right; font-weight: 650; overflow-wrap: anywhere; }
 .control-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 3px 12px; margin-bottom: 9px; }
 .control-heading h3, .twin-options legend, .order-top label { font-size: 14px; font-weight: 700; }
 .control-heading > span { color: var(--muted); text-align: right; font-size: 11px; overflow-wrap: anywhere; }
-.family-group { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 9px; }
-.family-group button {
-  border: 1px solid var(--line); padding: 4px 9px; min-height: 28px; border-radius: 2px;
-  color: var(--muted); font-size: 11px; font-weight: 650;
+.leather-collection { border-top: 1px solid var(--line); }
+.leather-collection summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px;
+  list-style: none; color: var(--muted); font-size: 12px; font-weight: 650;
 }
-.family-group button[aria-pressed="true"] { background: #eee9dc; border-color: #97846a; color: #3d3021; }
+.leather-collection summary:hover { color: var(--ink); }
+.leather-collection summary svg { width: 14px; height: 14px; }
+.leather-collection .swatches { margin-bottom: 7px; }
+.leather-collection:last-child .swatches { margin-bottom: 0; }
 .swatches { display: grid; grid-template-columns: repeat(5, minmax(0, 39px)); gap: 6px; }
 .strap-swatches { grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 3px; }
 .swatch-choice, .pill-choice { position: relative; display: block; cursor: pointer; min-width: 0; }
@@ -222,7 +225,6 @@ select {
 .logo-imprint.black-foil::before { background: linear-gradient(145deg,#090909 22%,#393938 48%,#131313 62%); }
 .logo-imprint.gold-foil::before { background: linear-gradient(145deg,#855018 10%,#e2b75f 36%,#fff0b1 51%,#995f20 61%,#f1ce7a 91%); }
 .logo-imprint.silver-foil::before { background: linear-gradient(145deg,#737579 10%,#c0c1c4 38%,#f9faf9 50%,#86888c 58%,#d7d9db 91%); }
-.logo-imprint.ink::before { background: var(--artwork) center / contain no-repeat; opacity: .92; }
 
 dialog { width: min(455px, calc(100% - 32px)); max-height: calc(100% - 26px); border: 1px solid var(--line); padding: 22px; background: var(--paper); color: var(--ink); }
 dialog::backdrop { background: #26231bd0; }
@@ -269,7 +271,7 @@ dialog dl { font-size: 13px; margin-block: 15px; }
   .config-section, .panel-header, .order-panel { padding-inline: 13px; }
   .strap-swatches { grid-template-columns: repeat(8, minmax(0, 40px)); }
   .swatches { row-gap: 5px; }
-  .option-pill, .family-group button, .upload-button { min-height: 36px; }
+  .option-pill, .leather-collection summary, .upload-button { min-height: 36px; }
   .order-top .stepper { min-height: 38px; }
   .quote-button { min-height: 44px; }
   .footer-inner { min-height: 75px; }

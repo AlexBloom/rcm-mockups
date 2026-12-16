@@ -55,11 +55,10 @@ export const product = {
     { id: '5', name: 'Interior pocket · top center', view: 'interior', x: 320, y: 159 },
   ],
   finishes: [
-    { id: 'deboss', name: 'Blind deboss', requiresQuote: false },
-    { id: 'black-foil', name: 'Black foil', requiresQuote: false },
-    { id: 'gold-foil', name: 'Gold foil', requiresQuote: false },
-    { id: 'silver-foil', name: 'Silver foil', requiresQuote: false },
-    { id: 'ink', name: 'Ink · by inquiry', requiresQuote: true },
+    { id: 'deboss', name: 'Blind deboss' },
+    { id: 'black-foil', name: 'Black foil' },
+    { id: 'gold-foil', name: 'Gold foil' },
+    { id: 'silver-foil', name: 'Silver foil' },
   ],
 };
 
@@ -81,15 +80,13 @@ export function resolveMaterials(selection) {
 
 export function estimate(selection, hasLogo) {
   const tier = product.tiers.findLast(tier => selection.quantity >= tier.minimum);
-  const brandingPending = hasLogo && product.finishes.find(finish => finish.id === selection.finish).requiresQuote;
-  const die = hasLogo && !brandingPending ? product.dieFee : 0;
+  const die = hasLogo ? product.dieFee : 0;
   return {
     currency: product.currency,
     unit: tier.unit,
     merchandise: tier.unit * selection.quantity,
     die,
     total: tier.unit * selection.quantity + die,
-    brandingPending,
   };
 }
 
