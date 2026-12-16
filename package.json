@@ -1,0 +1,11 @@
+{
+  "name": "rcm-mockups",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "python3 -m http.server --bind 127.0.0.1 --directory site",
+    "build": "node scripts/build.mjs",
+    "check": "node --check site/src/app.js && node --check site/src/catalog.js && node --check site/src/proof.js && node --check site/src/geometry.js && node --check site/src/artwork.js && node --check site/embed.js && npm run build"
+  }
+}
