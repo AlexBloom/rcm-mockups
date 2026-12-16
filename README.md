@@ -16,19 +16,19 @@ Run the last command only if `lsof` reports no listener. The terminal prints the
 
 ## Embed on River City Manufacturing
 
-In Wix, add **Embed a Site** and enter `https://alexbloom.github.io/rcm-mockups/embed.html`. Set the component to the content width and allow enough height or scrolling at each breakpoint. The standalone preview at `https://alexbloom.github.io/rcm-mockups/` includes River City navigation and the site footer. The embedded page uses the host site's own header and footer.
+In Wix, add **Embed a Site** and enter `https://alexbloom.design/rcm-mockups/embed.html`. Set the component to the content width and allow enough height or scrolling at each breakpoint. The standalone preview at `https://alexbloom.github.io/rcm-mockups/` includes River City navigation and the site footer. GitHub Pages redirects the standalone URL to the existing account domain at alexbloom.design. The embedded page uses the host site's own header and footer.
 
 For a host that allows JavaScript in the parent page, the loader below resizes the iframe to its content and forwards quote events.
 
 ```html
 <iframe
   data-rcm-visualizer
-  src="https://alexbloom.github.io/rcm-mockups/embed.html"
+  src="https://alexbloom.design/rcm-mockups/embed.html"
   title="River City Manufacturing Deluxe Tote visualizer"
   referrerpolicy="origin"
   style="width:100%;height:1350px;border:0"
 ></iframe>
-<script type="module" src="https://alexbloom.github.io/rcm-mockups/embed.js"></script>
+<script type="module" src="https://alexbloom.design/rcm-mockups/embed.js"></script>
 ```
 
 The iframe itself works without the loader. When using a Wix HTML embed that wraps custom code in its own document, Wix controls that outer component's dimensions.
