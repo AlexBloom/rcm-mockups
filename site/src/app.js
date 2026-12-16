@@ -16,7 +16,6 @@ const icon = name => `<svg viewBox="0 0 24 24" width="17" height="17" fill="none
 const root = document.querySelector('#visualizer');
 
 let selection = { ...defaults };
-let familyId = resolveMaterials(selection).leather.id;
 let view = 'front';
 let artwork = null;
 let uploadVersion = 0;
@@ -29,6 +28,11 @@ const swatches = (name, options) => options.map(option => optionInput(name, opti
   <span class="swatch-tile" title="${option.name} · ${option.id}" style="background-color:${option.color}">
     <img src="${option.thumbnail}" alt="" width="42" height="42">
   </span>`, 'swatch-choice')).join('');
+const leatherCollection = (field, label, options) => `
+  <details class="leather-collection" open>
+    <summary>${label} ${icon('chevron')}</summary>
+    <div class="swatches${field === 'strap' ? ' strap-swatches' : ''}">${swatches(field, options)}</div>
+  </details>`;
 const namedOptions = (name, options) => options.map(option => optionInput(name, option, `
   <span class="option-pill"><span class="finish-dot" style="background:${option.metal
     ? `linear-gradient(135deg,${option.metal.join(',')})` : option.color}"></span>${option.name}</span>`, 'pill-choice')).join('');
@@ -75,15 +79,12 @@ root.innerHTML = `
         <fieldset class="config-section">
           <legend class="sr-only">Body leather</legend>
           <div class="control-heading"><h3>Body leather</h3><span id="body-selected"></span></div>
-          <div class="family-group" role="group" aria-label="Browse leather collections">
-            ${product.bodies.map(family => `<button type="button" data-family="${family.id}" aria-pressed="${family.id === familyId}">${family.name}</button>`).join('')}
-          </div>
-          <div class="swatches" id="body-swatches"></div>
+          ${product.bodies.map(family => leatherCollection('body', family.name, family.swatches)).join('')}
         </fieldset>
         <fieldset class="config-section">
           <legend class="sr-only">Strap leather</legend>
           <div class="control-heading"><h3>Strap leather</h3><span id="strap-selected"></span></div>
-          <div class="swatches strap-swatches">${swatches('strap', product.straps)}</div>
+          ${leatherCollection('strap', 'Water Buffalo', product.straps)}
         </fieldset>
         <div class="config-section twin-options">
           <fieldset><legend>Hardware</legend><div class="palette">${namedOptions('hardware', product.hardware)}</div></fieldset>
@@ -100,7 +101,7 @@ root.innerHTML = `
               <label>Logo finish<select name="finish">${selectOptions(product.finishes)}</select></label>
               <label>Logo placement<select name="placement">${selectOptions(product.placements)}</select></label>
             </div>
-            <p id="finish-note" class="muted"></p>
+            <p class="muted">Up to 2″ × 2″ · One-time ${usd(product.dieFee)} logo die fee.</p>
           </div>
         </div>
       </div>
@@ -157,14 +158,6 @@ function renderProof() {
   proofArea.innerHTML = proof(view, resolveMaterials(selection), selection, artwork);
 }
 
-function renderSwatches() {
-  const family = product.bodies.find(family => family.id === familyId);
-  get('#body-swatches').innerHTML = swatches('body', family.swatches);
-  for (const button of root.querySelectorAll('[data-family]')) {
-    button.setAttribute('aria-pressed', String(button.dataset.family === familyId));
-  }
-}
-
 function renderSelection() {
   const { body, strap } = resolveMaterials(selection);
   get('#body-selected').textContent = `${body.name} · ${body.id}`;
@@ -172,9 +165,6 @@ function renderSelection() {
   get('#artwork-controls').hidden = !artwork;
   get('#filename').textContent = artwork?.name ?? '';
   get('#upload-label').textContent = artwork ? 'Replace SVG' : 'Upload an SVG';
-  get('#finish-note').textContent = selection.finish === 'ink'
-    ? 'Ink availability and pricing are confirmed by River City.'
-    : 'Up to 2″ × 2″ · One-time $125 logo die fee.';
   renderProof();
   renderPricing();
 }
@@ -183,7 +173,7 @@ function renderPricing() {
   const price = estimate(selection, Boolean(artwork));
   get('#total').textContent = usd(price.total);
   get('#unit-price').textContent = `${usd(price.unit)} / unit`;
-  get('#die-fee').textContent = price.brandingPending ? 'Ink branding quoted separately' : price.die ? `Includes ${usd(price.die)} die fee` : '';
+  get('#die-fee').textContent = price.die ? `Includes ${usd(price.die)} die fee` : '';
   get('[data-step="-1"]').disabled = selection.quantity === product.minimum;
   get('[data-step="1"]').disabled = selection.quantity === Number(quantity.max);
 }
@@ -205,13 +195,12 @@ function refreshArtwork(next) {
 function reset() {
   uploadVersion++;
   selection = { ...defaults };
-  familyId = resolveMaterials(selection).leather.id;
   for (const input of root.querySelectorAll('input[type=radio]')) input.checked = input.value === selection[input.name];
   for (const select of root.querySelectorAll('select')) select.value = selection[select.name];
+  for (const collection of root.querySelectorAll('.leather-collection')) collection.open = true;
   quantity.value = selection.quantity;
   upload.value = '';
   refreshArtwork(null);
-  renderSwatches();
   setView('front');
 }
 
@@ -230,7 +219,7 @@ function summaryRows() {
       ['Finish', product.finishes.find(finish => finish.id === selection.finish).name],
       ['Placement', product.placements.find(placement => placement.id === selection.placement).name]);
   }
-  rows.push(['Estimated subtotal', usd(cost.total) + (cost.brandingPending ? ' plus ink branding' : '')]);
+  rows.push(['Estimated subtotal', usd(cost.total)]);
   return rows;
 }
 
@@ -292,10 +281,6 @@ root.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
   if (button.dataset.view) setView(button.dataset.view);
-  if (button.dataset.family) {
-    familyId = button.dataset.family;
-    renderSwatches();
-  }
   if (button.dataset.step) setQuantity(selection.quantity + Number(button.dataset.step));
   if (button.matches('.upload-button')) upload.click();
   if (button.matches('.remove-logo')) {

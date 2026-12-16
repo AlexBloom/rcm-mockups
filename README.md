@@ -35,9 +35,8 @@ The iframe itself works without the loader. When using a Wix HTML embed that wra
 
 ## Catalog and preview behavior
 
-- Body and pocket share one of 14 catalog body leathers. Carry handles and shoulder strap share one of 11 Water Buffalo leathers. Hardware and zipper tape follow the SKU 104 options.
-- Per-unit estimates are $152 for 10–49, $145 for 50–99, and $134 for 100+. One catalog logo placement with deboss or foil adds a one-time $125 die fee. Taxes, shipping, ink branding and any negotiated changes are confirmed with the sales team.
-- Ink is shown as a full-color visualization by inquiry. The SKU 104 catalog lists blind deboss and black, gold, or silver foil. The White Label site lists UV printing as a general service and leaves SKU-specific eligibility to the sales team.
+- Body and pocket share one of 14 catalog body leathers. Carry handles and shoulder strap share one of 11 Water Buffalo leathers. All leather collections start expanded. Hardware and zipper tape follow the SKU 104 options.
+- Per-unit estimates are $152 for 10–49, $145 for 50–99, and $134 for 100+. One catalog logo placement with blind deboss or black, gold, or silver foil adds a one-time $125 die fee. Taxes, shipping and any negotiated changes are confirmed with the sales team.
 - The renderer uses the assembled vector contours from page 7 of the 104 Deluxe Tote production PDF. It clips photographed leather to the original panels and uses CSS masks and gradients for the logo finishes.
 - Supply a self-contained SVG under 2 MB. Outlining fonts and using transparencies around the artwork produces a clearer stamp preview. Use **Print proof** to print or save all three views as a PDF.
 
