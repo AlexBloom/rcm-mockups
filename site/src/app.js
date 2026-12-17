@@ -1,5 +1,5 @@
-import { product, defaults, resolveMaterials, estimate, configuration, usd } from './catalog.js';
-import { proof, views } from './proof.js';
+import { products, getProduct, viewLabels, resolveMaterials, estimate, configuration, usd } from './catalog.js';
+import { proof } from './proof.js';
 import { loadArtwork } from './artwork.js';
 
 const iconPaths = {
@@ -14,11 +14,18 @@ const iconPaths = {
 const icon = name => `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
   stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name]}</svg>`;
 const root = document.querySelector('#visualizer');
+const pageUrl = new URL(window.location.href);
+const product = getProduct(pageUrl.searchParams.get('product'));
+const { defaults } = product;
+const isDeluxe = product.sku === '104';
+document.title = `${product.name} Visualizer | River City Manufacturing`;
 
 let selection = { ...defaults };
-let view = 'front';
+let view = product.views[0];
 let artwork = null;
 let uploadVersion = 0;
+let modelViewer;
+let show3d = false;
 
 const selectOptions = options => options.map(option => `<option value="${option.id}">${option.name}</option>`).join('');
 const optionInput = (name, option, content, className = '') =>
@@ -37,12 +44,19 @@ const namedOptions = (name, options) => options.map(option => optionInput(name, 
   <span class="option-pill"><span class="finish-dot" style="background:${option.metal
     ? `linear-gradient(135deg,${option.metal.join(',')})` : option.color}"></span>${option.name}</span>`, 'pill-choice')).join('');
 
+const productOptions = () => Array.from(new Set(products.map(item => item.category))).map(category => `
+  <optgroup label="${category}">${products.filter(item => item.category === category).map(item =>
+    `<option value="${item.sku}" ${item.sku === product.sku ? 'selected' : ''}>${item.name} · ${item.sku}</option>`).join('')}</optgroup>`).join('');
+
 root.innerHTML = `
   <div class="intro">
-    <div class="breadcrumb"><a href="https://www.rivercitymanufacturing.com/whitelabel" target="_top">White Label</a><span aria-hidden="true">/</span><span>Product Visualizer</span></div>
+    <div class="catalog-toolbar">
+      <div class="breadcrumb"><a href="https://www.rivercitymanufacturing.com/whitelabel" target="_top">White Label</a><span aria-hidden="true">/</span><span>Product Visualizer</span></div>
+      <label class="product-picker"><span>Catalog product</span><select id="catalog-product">${productOptions()}</select></label>
+    </div>
     <div class="intro-line">
-      <div><p class="eyebrow">River City Manufacturing <span></span> Style 104</p><h1>Deluxe Tote</h1></div>
-      <p class="intro-description">A full-grain leather tote with a zip closure and a detachable shoulder strap. Make it yours with your choice of materials and branding.</p>
+      <div><p class="eyebrow">River City Manufacturing <span></span> Style ${product.sku}</p><h1>${product.name}</h1></div>
+      ${product.description ? `<p class="intro-description">${product.description}</p>` : ''}
     </div>
   </div>
   <div class="layout">
@@ -50,14 +64,36 @@ root.innerHTML = `
       <div class="preview-frame">
         <div class="preview-toolbar">
           <div class="view-group" role="group" aria-label="Product view">
-            ${Object.entries(views).map(([id, name]) => `<button type="button" data-view="${id}" aria-pressed="${id === view}">${name}</button>`).join('')}
+            ${product.views.map(id => `<button type="button" data-view="${id}" aria-pressed="${id === view}">${viewLabels[id]}</button>`).join('')}
           </div>
-          <button type="button" class="icon-button reset" title="Reset configuration" aria-label="Reset configuration">${icon('reset')}</button>
+          <div class="preview-actions">
+            ${isDeluxe ? '<button type="button" class="toggle-3d" aria-controls="model-preview" aria-pressed="false">3D preview</button>' : ''}
+            <button type="button" class="icon-button reset" title="Reset configuration" aria-label="Reset configuration">${icon('reset')}</button>
+          </div>
         </div>
+        ${isDeluxe ? '<p id="model-error" class="error" role="status"></p>' : ''}
         <div id="proof"></div>
+        ${isDeluxe ? `
+          <section id="model-preview" aria-label="Deluxe Tote 3D exploration" hidden>
+            <div id="model-viewport"></div>
+            <p id="model-status" role="status"></p>
+            <div id="model-tools" hidden>
+              <div class="model-settings">
+                <label>Lighting <select id="lighting-preset">
+                  <option value="studio">Studio</option><option value="daylight">Soft daylight</option><option value="edge">Side light</option>
+                </select></label>
+                <label>Key intensity <input id="key-intensity" type="range" min=".4" max="3.4" step=".1" value="2.1"></label>
+                <button class="text-button reset-camera" type="button">${icon('reset')} Reset view</button>
+              </div>
+              <div class="model-download">
+                <small>Drag to rotate. Zoom to inspect. Use the 2D proof for logo placement.</small>
+                <button type="button" class="text-button download-model">Download GLB</button>
+              </div>
+            </div>
+          </section>` : ''}
         <div class="preview-caption">
-          <span><i aria-hidden="true"></i> <span id="view-label">Front view</span></span>
-          <span id="view-dimensions">17″ W × 11.5″ H</span>
+          <span><i aria-hidden="true"></i> <span id="view-label"></span></span>
+          <span id="view-dimensions"></span>
         </div>
       </div>
       <div class="proof-meta">
@@ -66,11 +102,8 @@ root.innerHTML = `
       </div>
       <details class="product-details">
         <summary>Product details ${icon('chevron')}</summary>
-        <p>Unlined full-grain leather, rolled top edges, a full-length YKK zipper and interior and exterior pockets. The leather shoulder strap includes a shoulder pad.</p>
-        <dl><div><dt>Body</dt><dd>11.5″ H × 14″ W × 4.5″ D</dd></div>
-        <div><dt>Pockets</dt><dd>10″ W × 6″ H</dd></div>
-        <div><dt>Handle drop</dt><dd>3.5″</dd></div>
-        <div><dt>Shoulder strap drop</dt><dd>18″–21″</dd></div></dl>
+        ${isDeluxe ? '<p>Unlined full-grain leather, rolled top edges, a full-length YKK zipper and interior and exterior pockets. The leather shoulder strap includes a shoulder pad.</p>' : ''}
+        <dl>${Object.entries(product.details).map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('')}</dl>
       </details>
     </section>
     <section class="configuration" aria-labelledby="customize-title">
@@ -81,15 +114,15 @@ root.innerHTML = `
           <div class="control-heading"><h3>Body leather</h3><span id="body-selected"></span></div>
           ${product.bodies.map(family => leatherCollection('body', family.name, family.swatches)).join('')}
         </fieldset>
-        <fieldset class="config-section">
-          <legend class="sr-only">Strap leather</legend>
-          <div class="control-heading"><h3>Strap leather</h3><span id="strap-selected"></span></div>
+        ${product.straps.length ? `<fieldset class="config-section">
+          <legend class="sr-only">${product.materialLabels.strap}</legend>
+          <div class="control-heading"><h3>${product.materialLabels.strap}</h3><span id="strap-selected"></span></div>
           ${leatherCollection('strap', 'Water Buffalo', product.straps)}
-        </fieldset>
-        <div class="config-section twin-options">
-          <fieldset><legend>Hardware</legend><div class="palette">${namedOptions('hardware', product.hardware)}</div></fieldset>
-          <fieldset><legend>Zipper tape</legend><div class="palette">${namedOptions('zipper', product.zippers)}</div></fieldset>
-        </div>
+        </fieldset>` : ''}
+        ${product.hardware.length || product.zippers.length ? `<div class="config-section twin-options">
+          ${product.hardware.length ? `<fieldset><legend>Hardware</legend><div class="palette">${namedOptions('hardware', product.hardware)}</div></fieldset>` : ''}
+          ${product.zippers.length ? `<fieldset><legend>Zipper tape</legend><div class="palette">${namedOptions('zipper', product.zippers)}</div></fieldset>` : ''}
+        </div>` : ''}
         <div class="config-section branding-section">
           <div class="control-heading"><h3>Your logo</h3><span>Optional</span></div>
           <input type="file" id="artwork" class="sr-only" tabindex="-1" accept=".svg,image/svg+xml">
@@ -101,16 +134,16 @@ root.innerHTML = `
               <label>Logo finish<select name="finish">${selectOptions(product.finishes)}</select></label>
               <label>Logo placement<select name="placement">${selectOptions(product.placements)}</select></label>
             </div>
-            <p class="muted">Up to 2″ × 2″ · One-time ${usd(product.dieFee)} logo die fee.</p>
+            <p class="muted">One placement · One-time ${usd(product.dieFee)} logo die fee.</p>
           </div>
         </div>
       </div>
       <div class="order-panel">
         <div class="order-top">
-          <label for="quantity">Quantity <small>10 unit minimum</small></label>
+          <label for="quantity">Quantity <small>${product.minimum} unit minimum</small></label>
           <div class="stepper">
             <button type="button" data-step="-1" aria-label="Decrease quantity">−</button>
-            <input id="quantity" name="quantity" type="number" inputmode="numeric" min="10" max="999999" value="10">
+            <input id="quantity" name="quantity" type="number" inputmode="numeric" min="${product.minimum}" max="999999" value="${product.minimum}">
             <button type="button" data-step="1" aria-label="Increase quantity">+</button>
           </div>
         </div>
@@ -123,6 +156,7 @@ root.innerHTML = `
           <div class="per-unit"><span id="unit-price"></span><span id="die-fee"></span></div>
         </div>
         <button type="button" class="quote-button">Request a quote ${icon('arrow')}</button>
+        <p id="price-note" class="order-note" hidden></p>
         <p class="order-note">Final pricing and lead time confirmed by River City.</p>
       </div>
     </section>
@@ -149,19 +183,25 @@ function setView(next) {
   for (const button of root.querySelectorAll('[data-view]')) {
     button.setAttribute('aria-pressed', String(button.dataset.view === view));
   }
-  get('#view-label').textContent = view === 'interior' ? views[view] : `${views[view]} view`;
-  get('#view-dimensions').textContent = view === 'interior' ? '10″ W × 6″ H' : '17″ W × 11.5″ H';
+  get('#view-label').textContent = show3d ? '3D exploration'
+    : ['front', 'back'].includes(view) ? `${viewLabels[view]} view` : viewLabels[view];
+  get('#view-dimensions').textContent = show3d ? product.details.Body : product.viewDimensions[view];
   renderProof();
 }
 
 function renderProof() {
-  proofArea.innerHTML = proof(view, resolveMaterials(selection), selection, artwork);
+  const materials = resolveMaterials(product, selection);
+  if (show3d) {
+    modelViewer?.setMaterials(materials);
+  } else {
+    proofArea.innerHTML = proof(product, view, materials, selection, artwork);
+  }
 }
 
 function renderSelection() {
-  const { body, strap } = resolveMaterials(selection);
+  const { body, strap } = resolveMaterials(product, selection);
   get('#body-selected').textContent = `${body.name} · ${body.id}`;
-  get('#strap-selected').textContent = `${strap.name} · ${strap.id}`;
+  if (strap) get('#strap-selected').textContent = `${strap.name} · ${strap.id}`;
   get('#artwork-controls').hidden = !artwork;
   get('#filename').textContent = artwork?.name ?? '';
   get('#upload-label').textContent = artwork ? 'Replace SVG' : 'Upload an SVG';
@@ -170,9 +210,14 @@ function renderSelection() {
 }
 
 function renderPricing() {
-  const price = estimate(selection, Boolean(artwork));
-  get('#total').textContent = usd(price.total);
-  get('#unit-price').textContent = `${usd(price.unit)} / unit`;
+  const price = estimate(product, selection, Boolean(artwork));
+  get('#total').textContent = price.total === null ? 'By quote' : usd(price.total);
+  get('#unit-price').textContent = price.unit === null ? '' : `${usd(price.unit)} / unit`;
+  const note = get('#price-note');
+  note.hidden = price.total !== null;
+  note.textContent = product.quoteOnlyFamilies?.includes(selection.body.slice(0, 2))
+    ? 'River City will confirm pricing for this catalog leather.'
+    : 'River City will confirm pricing for this quantity.';
   get('#die-fee').textContent = price.die ? `Includes ${usd(price.die)} die fee` : '';
   get('[data-step="-1"]').disabled = selection.quantity === product.minimum;
   get('[data-step="1"]').disabled = selection.quantity === Number(quantity.max);
@@ -196,22 +241,22 @@ function reset() {
   uploadVersion++;
   selection = { ...defaults };
   for (const input of root.querySelectorAll('input[type=radio]')) input.checked = input.value === selection[input.name];
-  for (const select of root.querySelectorAll('select')) select.value = selection[select.name];
+  for (const select of root.querySelectorAll('select[name]')) select.value = selection[select.name];
   for (const collection of root.querySelectorAll('.leather-collection')) collection.open = true;
   quantity.value = selection.quantity;
   upload.value = '';
   refreshArtwork(null);
-  setView('front');
+  setView(product.views[0]);
 }
 
 function summaryRows() {
-  const { leather, body, strap, hardware, zipper } = resolveMaterials(selection);
-  const cost = estimate(selection, Boolean(artwork));
+  const { leather, body, strap, hardware, zipper } = resolveMaterials(product, selection);
+  const cost = estimate(product, selection, Boolean(artwork));
   const rows = [
     ['Body', `${leather.name} · ${body.name} (${body.id})`],
-    ['Strap', `${strap.name} (${strap.id})`],
-    ['Hardware', hardware.name],
-    ['Zipper tape', zipper.name],
+    ...(strap ? [[product.materialLabels.strap, `${strap.name} (${strap.id})`]] : []),
+    ...(hardware ? [['Hardware', hardware.name]] : []),
+    ...(zipper ? [['Zipper tape', zipper.name]] : []),
     ['Quantity', selection.quantity.toLocaleString('en-US')],
   ];
   if (artwork) {
@@ -219,7 +264,7 @@ function summaryRows() {
       ['Finish', product.finishes.find(finish => finish.id === selection.finish).name],
       ['Placement', product.placements.find(placement => placement.id === selection.placement).name]);
   }
-  rows.push(['Estimated subtotal', usd(cost.total)]);
+  rows.push(['Estimated subtotal', cost.total === null ? 'By quote' : usd(cost.total)]);
   return rows;
 }
 
@@ -240,11 +285,11 @@ function quote() {
   const rows = summaryRows();
   fillRows(get('#quote-details'), rows);
   get('#attachment-note').hidden = !artwork;
-  const subject = 'White Label quote request · 104 Deluxe Tote';
+  const subject = `White Label quote request · ${product.sku} ${product.name}`;
   const lines = rows.map(row => row.join(': '));
-  const message = ['Hello River City Manufacturing,', '', 'I’d like a quote for the 104 Deluxe Tote with the following configuration.', '', ...lines, '', 'Thank you.'].join('\n');
+  const message = ['Hello River City Manufacturing,', '', `I’d like a quote for ${product.sku} ${product.name} with the following configuration.`, '', ...lines, '', 'Thank you.'].join('\n');
   quoteEmail.href = `mailto:info@rivercityleather.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
-  const detail = configuration(selection, artwork?.name);
+  const detail = configuration(product, selection, artwork?.name);
   root.dispatchEvent(new CustomEvent('rcm:quote-request', { bubbles: true, detail }));
   publishToParent({ type: 'rcm:quote-request', configuration: detail });
   if (document.body.classList.contains('embed')) {
@@ -258,17 +303,64 @@ function quote() {
 async function printProof() {
   setQuantity(quantity.valueAsNumber);
   const section = get('#print-proof');
-  const materials = resolveMaterials(selection);
-  section.innerHTML = `<p class="eyebrow">River City Manufacturing · Digital proof</p><h2>104 Deluxe Tote</h2>
-    <div class="print-views">${Object.keys(views).map(id => `<figure>${proof(id, materials, selection, artwork, `print-${id}`)}<figcaption>${views[id]}</figcaption></figure>`).join('')}</div>
+  const materials = resolveMaterials(product, selection);
+  section.innerHTML = `<p class="eyebrow">River City Manufacturing · Digital proof</p><h2>${product.sku} ${product.name}</h2>
+    <div class="print-views">${product.views.map(id => `<figure>${proof(product, id, materials, selection, artwork, `print-${id}`)}<figcaption>${viewLabels[id]}</figcaption></figure>`).join('')}</div>
     <dl></dl><p>Digital proof. Leather grain and color will vary. Final pricing and lead time confirmed by River City.</p>`;
   fillRows(section.querySelector('dl'), summaryRows());
-  await Promise.allSettled([materials.body.texture, materials.strap.texture].map(url => {
+  await Promise.allSettled([materials.body.texture, materials.strap?.texture].filter(Boolean).map(url => {
     const image = new Image();
     image.src = url;
     return image.decode();
   }));
   window.print();
+}
+
+async function toggleModel() {
+  show3d = !show3d;
+  const button = get('.toggle-3d');
+  const status = get('#model-status');
+  button.setAttribute('aria-pressed', String(show3d));
+  get('#model-preview').hidden = !show3d;
+  get('#model-error').textContent = '';
+  get('.view-group').hidden = show3d;
+  proofArea.hidden = show3d;
+  setView(view);
+  if (!show3d) return;
+  if (modelViewer) {
+    modelViewer.resize();
+    return;
+  }
+
+  button.disabled = true;
+  status.textContent = 'Loading the Deluxe Tote model…';
+  try {
+    const { createDeluxeViewer } = await import('./3d/viewer.js');
+    modelViewer = await createDeluxeViewer(get('#model-viewport'));
+    modelViewer.setMaterials(resolveMaterials(product, selection));
+    get('#model-tools').hidden = false;
+    status.textContent = '';
+  } catch {
+    await toggleModel();
+    get('#model-error').textContent = '3D could not load in this browser. The 2D proof is available below.';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function downloadModel(button) {
+  if (!modelViewer) return;
+  const status = get('#model-status');
+  button.disabled = true;
+  status.textContent = 'Preparing GLB…';
+  try {
+    await modelViewer.download();
+    status.textContent = '';
+  } catch {
+    status.textContent = 'The GLB could not be exported. Try again after the materials load.';
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function publishToParent(message) {
@@ -281,6 +373,9 @@ root.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
   if (button.dataset.view) setView(button.dataset.view);
+  if (button.matches('.toggle-3d')) void toggleModel();
+  if (button.matches('.reset-camera')) modelViewer?.resetCamera();
+  if (button.matches('.download-model')) void downloadModel(button);
   if (button.dataset.step) setQuantity(selection.quantity + Number(button.dataset.step));
   if (button.matches('.upload-button')) upload.click();
   if (button.matches('.remove-logo')) {
@@ -297,6 +392,16 @@ root.addEventListener('click', event => {
 
 root.addEventListener('change', async event => {
   const input = event.target;
+  if (input.id === 'catalog-product') {
+    pageUrl.searchParams.set('product', input.value);
+    window.location.assign(pageUrl);
+    return;
+  }
+  if (input.id === 'lighting-preset') {
+    if (modelViewer) get('#key-intensity').value = modelViewer.setLighting(input.value);
+    return;
+  }
+  if (!input.name && input !== upload) return;
   if (input === upload) {
     const file = upload.files[0];
     if (!file) return;
@@ -326,6 +431,7 @@ root.addEventListener('change', async event => {
   renderSelection();
   if (input.name === 'placement') setView(product.placements.find(placement => placement.id === selection.placement).view);
 });
+get('#key-intensity')?.addEventListener('input', event => modelViewer?.setKey(Number(event.target.value)));
 quantity.addEventListener('input', () => setQuantity(quantity.valueAsNumber, false));
 
 reset();

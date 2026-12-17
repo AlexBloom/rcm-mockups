@@ -1,12 +1,21 @@
+import { catalogArt } from './catalog-art.js';
+import { productSpecs } from './products.js';
+
 const swatch = (id, name, color) => ({
   id, name, color,
   texture: new URL(`../assets/leather/${id.toLowerCase()}.webp`, import.meta.url).href,
   thumbnail: new URL(`../assets/leather/${id.toLowerCase()}-swatch.webp`, import.meta.url).href,
 });
 
-export const product = {
+const deluxe = {
   sku: '104',
   name: 'Deluxe Tote',
+  category: 'Totes',
+  description: 'A full-grain leather tote with a zip closure and a detachable shoulder strap. Make it yours with your choice of materials and branding.',
+  details: { Body: '11.5″ H × 14″ W × 4.5″ D', Pockets: '10″ W × 6″ H', 'Handle drop': '3.5″', 'Shoulder strap drop': '18″–21″' },
+  viewDimensions: { front: '17″ W × 11.5″ H', back: '17″ W × 11.5″ H', interior: '10″ W × 6″ H' },
+  views: ['front', 'back', 'interior'],
+  materialLabels: { strap: 'Strap leather' },
   currency: 'USD',
   minimum: 10,
   dieFee: 12500,
@@ -62,12 +71,95 @@ export const product = {
   ],
 };
 
-export const defaults = {
+deluxe.defaults = {
   body: 'NE14', strap: 'WB01', hardware: 'brass', zipper: 'black',
-  placement: '1', finish: 'deboss', quantity: product.minimum,
+  placement: '1', finish: 'deboss', quantity: deluxe.minimum,
 };
 
-export function resolveMaterials(selection) {
+const leatherFamilies = [
+  ...deluxe.bodies,
+  { id: 'AD', name: 'Adventure', swatches: [
+    swatch('AD10', 'Raven', '#272823'), swatch('AD13', 'Desert', '#937a55'),
+    swatch('AD19', 'Dark Brown', '#534337'), swatch('AD21', 'Tan', '#986b48'),
+    swatch('AD22', 'Olive', '#535337'), swatch('AD23', 'Oxblood', '#59392e'),
+    swatch('AD24', 'Navy', '#323e48'),
+  ] },
+  { id: 'CS', name: 'Chap Split', swatches: [
+    swatch('CS10', 'Black', '#2a2926'), swatch('CS17', 'Military', '#6a6345'),
+    swatch('CS18', 'Mole', '#62574a'), swatch('CS20', 'Taupe', '#9d8b73'),
+    swatch('CS28', 'Forest Green', '#384939'), swatch('CS34', 'Blue Gray', '#555e60'),
+    swatch('CS35', 'Navy', '#383e54'), swatch('CS47', 'Tobacco', '#796046'),
+  ] },
+  { id: 'WB', name: 'Water Buffalo', swatches: deluxe.straps },
+];
+
+export const viewLabels = {
+  front: 'Front', back: 'Back', interior: 'Interior pocket', inside: 'Inside',
+  outside: 'Outside (open)', end: 'End', vertical: 'Vertical', horizontal: 'Horizontal',
+};
+
+const dimension = ([width, height]) => `${width}″ W × ${height}″ H`;
+const pocketDimensions = { '101': [9,6], '102': [10,7], '109': [10,8], '106': [9,5.5], '107': [7,5], '108': [10,6] };
+
+function tiersFor(sku, minimum, prices) {
+  const ranges = sku === '13' || sku === '14' ? [[48,96], [100,200], [204,Infinity]]
+    : [[minimum,49], [50,99], [100,Infinity]];
+  return ranges.map(([minimum, maximum], i) => ({
+    minimum, maximum, label: maximum === Infinity ? `${minimum}+` : `${minimum}–${maximum}`, unit: prices[i],
+  }));
+}
+
+function makeProduct(spec) {
+  const [sku, name, category, families, preset, slots, minimum, prices, size, extra = {}] = spec;
+  const art = catalogArt[sku];
+  const bodies = leatherFamilies.filter(family => families.split(' ').includes(family.id));
+  const hardware = slots.includes('hardware') ? deluxe.hardware : [];
+  const zippers = slots.includes('zipper') ? deluxe.zippers : [];
+  const straps = slots.includes('strap') ? deluxe.straps : [];
+  const choices = preset.split(' ');
+  const [body] = choices;
+  const viewDimensions = Object.fromEntries(Object.entries(art).map(([view, drawing]) => {
+    const width = drawing.size === 'pocket' ? dimension(pocketDimensions[sku])
+      : drawing.size === 'open' ? extra.Open
+      : drawing.size === 'end' ? dimension([4.75,4.75])
+      : drawing.size === 'horizontal' ? dimension([...size].reverse())
+      : dimension(size);
+    return [view, width];
+  }));
+  const placements = Object.entries(art).flatMap(([view, drawing]) => drawing.marks.map(([id, fx, fy]) => {
+    const [left, top, right, bottom] = drawing.bounds;
+    const x = left + fx * (right - left);
+    const y = top + fy * (bottom - top);
+    const size = Math.min(category === 'Accessories' && Number(sku) >= 19 ? 66 : 76, (right - left) * .29, (bottom - top) * .36);
+    return { id: String(id), name: `${viewLabels[view]} · Location ${id}`, view, x, y, size };
+  })).filter((placement, index, all) => all.findIndex(option => option.id === placement.id) === index);
+  return {
+    sku, name, category, minimum, currency: deluxe.currency, dieFee: deluxe.dieFee,
+    tiers: tiersFor(sku, minimum, prices), finishes: deluxe.finishes,
+    views: Object.keys(art), viewDimensions, placements, bodies, straps, hardware, zippers, art,
+    details: { Size: dimension(size), ...extra },
+    materialLabels: { strap: sku === '16' ? 'Handle leather' : 'Strap leather' },
+    quoteOnlyFamilies: sku === '12' ? ['AD','CS'] : [],
+    defaults: {
+      body, quantity: minimum, finish: 'deboss', placement: '1',
+      ...(straps.length ? { strap: choices.find(choice => /^WB/.test(choice) && choice !== body) ?? choices[1] } : {}),
+      ...(hardware.length ? { hardware: choices.find(choice => ['brass','nickel'].includes(choice)) } : {}),
+      ...(zippers.length ? { zipper: choices.at(-1) } : {}),
+    },
+  };
+}
+
+export const products = [...productSpecs.map(makeProduct), deluxe];
+products.sort((a, b) => {
+  const groups = ['Totes', 'Bags', 'Pouches', 'Wallets', 'Accessories'];
+  return groups.indexOf(a.category) - groups.indexOf(b.category) || Number(a.sku) - Number(b.sku);
+});
+
+export function getProduct(sku) {
+  return products.find(item => item.sku === sku) ?? deluxe;
+}
+
+export function resolveMaterials(product, selection) {
   const leather = product.bodies.find(family => family.swatches.some(swatch => swatch.id === selection.body));
   return {
     leather,
@@ -78,19 +170,22 @@ export function resolveMaterials(selection) {
   };
 }
 
-export function estimate(selection, hasLogo) {
-  const tier = product.tiers.findLast(tier => selection.quantity >= tier.minimum);
+export function estimate(product, selection, hasLogo) {
+  const eligible = !product.quoteOnlyFamilies?.includes(selection.body.slice(0, 2));
+  const tier = eligible ? product.tiers.findLast(tier => selection.quantity >= tier.minimum &&
+    selection.quantity <= (tier.maximum ?? Infinity)) : undefined;
   const die = hasLogo ? product.dieFee : 0;
+  const merchandise = tier ? tier.unit * selection.quantity : null;
   return {
     currency: product.currency,
-    unit: tier.unit,
-    merchandise: tier.unit * selection.quantity,
+    unit: tier?.unit ?? null,
+    merchandise,
     die,
-    total: tier.unit * selection.quantity + die,
+    total: merchandise === null ? null : merchandise + die,
   };
 }
 
-export function configuration(selection, artworkName) {
+export function configuration(product, selection, artworkName) {
   const { finish, placement, ...options } = selection;
   return {
     schemaVersion: 1,
@@ -101,6 +196,6 @@ export function configuration(selection, artworkName) {
   };
 }
 
-export const usd = cents => new Intl.NumberFormat('en-US', {
-  style: 'currency', currency: product.currency, maximumFractionDigits: 0,
-}).format(cents / 100);
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+const dollarsAndCents = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+export const usd = cents => (cents % 100 ? dollarsAndCents : dollars).format(cents / 100);
