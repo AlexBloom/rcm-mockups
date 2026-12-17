@@ -55,6 +55,7 @@ export async function createDeluxeViewer(container) {
   let model;
   try {
     const modelUrl = new URL('../../assets/models/104-deluxe-tote.glb', import.meta.url);
+    modelUrl.search = new URL(import.meta.url).search;
     const result = await new GLTFLoader().loadAsync(modelUrl.href);
     model = result.scene;
   } catch (error) {
