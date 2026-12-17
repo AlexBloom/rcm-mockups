@@ -335,7 +335,9 @@ async function toggleModel() {
   button.disabled = true;
   status.textContent = 'Loading the Deluxe Tote model…';
   try {
-    const { createDeluxeViewer } = await import('./3d/viewer.js');
+    const viewerUrl = new URL('./3d/viewer.js', import.meta.url);
+    viewerUrl.search = new URL(import.meta.url).search;
+    const { createDeluxeViewer } = await import(viewerUrl.href);
     modelViewer = await createDeluxeViewer(get('#model-viewport'));
     modelViewer.setMaterials(resolveMaterials(product, selection));
     get('#model-tools').hidden = false;
