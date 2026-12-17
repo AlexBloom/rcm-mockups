@@ -291,3 +291,34 @@ dialog dl { font-size: 13px; margin-block: 15px; }
   #print-proof figcaption { text-align: center; font-weight: 700; }
   #print-proof > p:last-child { margin-top: 16pt; }
 }
+
+.catalog-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.product-picker { display: flex; align-items: center; gap: 9px; font-size: 11px; font-weight: 650; color: var(--muted); }
+.product-picker select { width: min(265px, 48vw); min-height: 33px; color: var(--ink); font-weight: 650; }
+.intro-line h1 { overflow-wrap: anywhere; }
+.preview-actions { display: flex; justify-content: flex-end; align-items: center; gap: 7px; margin-left: auto; }
+.toggle-3d {
+  min-height: 38px; padding: 0 10px; white-space: nowrap; border: 1px solid #a89a83; border-radius: 3px;
+  font-size: 12px; font-weight: 700; color: var(--olive); background: var(--paper);
+}
+.toggle-3d[aria-pressed="true"] { color: var(--paper); background: var(--olive); border-color: var(--olive); }
+.view-group { flex-wrap: wrap; }
+#model-viewport { width: 100%; aspect-ratio: 1.48; min-height: 230px; background: radial-gradient(ellipse at 45% 44%, #f8f4ea 7%, #e6dfd0 90%); }
+#model-viewport canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+#model-viewport canvas:active { cursor: grabbing; }
+#model-tools { padding: 12px 16px; }
+.model-settings, .model-download { display: flex; align-items: end; justify-content: space-between; gap: 8px 15px; flex-wrap: wrap; }
+.model-settings label { display: grid; gap: 4px; font-size: 11px; font-weight: 700; }
+.model-settings select, .model-settings input { min-height: 31px; }
+.model-settings input { margin: 0; accent-color: var(--olive); }
+.model-download { align-items: center; color: var(--muted); font-size: 12px; margin-top: 7px; }
+#model-status:not(:empty), #model-error:not(:empty) { padding: 7px 16px; min-height: 31px; font-size: 12px; }
+#model-status:empty, #model-error:empty { display: none; }
+@media (max-width: 760px) {
+  .catalog-toolbar { align-items: flex-start; flex-wrap: wrap; }
+  .product-picker { width: 100%; }
+  .product-picker select { width: auto; flex: 1; }
+  .intro-line h1 { font-size: clamp(49px, 11vw, 76px); }
+  .preview-toolbar { flex-wrap: wrap; }
+  #model-tools { padding-inline: 10px; }
+}

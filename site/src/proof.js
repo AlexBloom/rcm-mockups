@@ -1,5 +1,5 @@
 import { geometry } from './geometry.js';
-import { product } from './catalog.js';
+import { catalogProof, logoImprint } from './catalog-proof.js';
 
 export const views = { front: 'Front', back: 'Back', interior: 'Interior pocket' };
 
@@ -10,7 +10,8 @@ function shape(path, fill, stroke = '#231a13', width = 1) {
   return `<path d="${path}" fill="${fill}" stroke="${stroke}" stroke-width="${width}" stroke-linejoin="round"/>`;
 }
 
-export function proof(view, materials, selection, artwork, id = 'preview') {
+export function proof(product, view, materials, selection, artwork, id = 'preview') {
+  if (product.art) return catalogProof(product, view, materials, selection, artwork, id);
   const art = geometry[view];
   const front = view === 'front';
   const interior = view === 'interior';
@@ -95,11 +96,6 @@ export function proof(view, materials, selection, artwork, id = 'preview') {
       stroke-linecap="round" stroke-dasharray="3.1 2.5"/>
     ${view === 'back' ? shoulderAssembly : ''}
     ${interior ? '' : surface('handle', surfaces.handle, strap, '#27221c') + rivets(handleRivets)}
-    ${artwork && mark.view === view ? `
-      <foreignObject x="${mark.x - (interior ? 37 : 28)}" y="${mark.y - (interior ? 37 : 28)}"
-        width="${interior ? 74 : 56}" height="${interior ? 74 : 56}">
-        <div xmlns="http://www.w3.org/1999/xhtml" class="logo-imprint ${selection.finish}"
-          style="--artwork: url('${artwork.url}')"></div>
-      </foreignObject>` : ''}
+    ${mark.view === view ? logoImprint(selection, artwork, { ...mark, size: interior ? 74 : 56 }) : ''}
   </svg>`;
 }
