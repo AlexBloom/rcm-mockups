@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import {
   BoxGeometry, BufferGeometry, CatmullRomCurve3, Color, Float32BufferAttribute,
-  Group, Mesh, MeshStandardMaterial, SphereGeometry, TorusGeometry, TubeGeometry, Vector3,
+  Group, Mesh, MeshStandardMaterial, SphereGeometry, TorusGeometry, Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
@@ -31,7 +31,6 @@ const finishes = {
   'Strap Leather': new MeshStandardMaterial({ color: '#262321', roughness: .74 }),
   Hardware: new MeshStandardMaterial({ color: '#c39952', metalness: .82, roughness: .31 }),
   'Zipper Tape': new MeshStandardMaterial({ color: '#2a2826', roughness: .94 }),
-  Thread: new MeshStandardMaterial({ color: '#30251b', roughness: 1 }),
 };
 for (const [name, material] of Object.entries(finishes)) material.name = name;
 
@@ -103,47 +102,90 @@ add('Tapered body and gussets', panelSurface(), 'Body Leather');
 add('Base panel', basePanel(), 'Body Leather');
 add('Top zipper tape', new BoxGeometry(16.72,.08,.49), 'Zipper Tape', 0,11.49,0);
 
-function depthAt(y) {
-  const index = profile.findIndex(entry => entry[0] > y);
-  if (index < 1) return profile.at(-1)[2];
-  const [y0, , z0] = profile[index - 1];
-  const [y1, , z1] = profile[index];
-  return z0 + (z1 - z0) * (y - y0) / (y1 - y0);
+function frontDepthAt(x, y, smooth = false) {
+  const upper = profile.findIndex(([height]) => height > y);
+  const lowerSection = profile[upper - 1];
+  const upperSection = profile[upper];
+  const depth = ([, halfWidth, halfDepth, roundness]) => {
+    const ratio = Math.min(1, Math.abs(x) / halfWidth);
+    return halfDepth * (1 - ratio ** (2 / roundness)) ** (roundness / 2);
+  };
+  const span = upperSection[0] - lowerSection[0];
+  const t = (y - lowerSection[0]) / span;
+  const from = depth(lowerSection);
+  const to = depth(upperSection);
+  if (!smooth) return from * (1 - t) + to * t;
+
+  // Match the profile heights while blending the slope between sections.
+  const before = profile[upper - 2];
+  const after = profile[upper + 1];
+  const fromSlope = (to - depth(before)) / (upperSection[0] - before[0]);
+  const toSlope = (depth(after) - from) / (after[0] - lowerSection[0]);
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (2 * t3 - 3 * t2 + 1) * from + (t3 - 2 * t2 + t) * span * fromSlope +
+    (-2 * t3 + 3 * t2) * to + (t3 - t2) * span * toSlope;
 }
 
-function pocket(width, height, lower, radius, uplift) {
-  const points = [];
+function pocket(width, height, lower, radius) {
   const top = lower + height;
-  points.push([-width/2,top], [-width/2,lower+radius]);
-  for (let i = 1; i <= 8; i++) {
-    const angle = Math.PI + (i/8)*Math.PI/2;
-    points.push([-width/2 + radius + Math.cos(angle)*radius, lower+radius + Math.sin(angle)*radius]);
+  const columns = 20;
+  const stride = columns + 1;
+  const lowerRows = Array.from({ length: 12 }, (_, i) =>
+    lower + radius * (1 - Math.cos(i * Math.PI / 24)));
+  const upperRows = Array.from({ length: 28 }, (_, i) => lower + radius + (height - radius) * i / 28);
+  const profileRows = profile.map(([y]) => y).filter(y => y > lower && y < top);
+  const rows = [...new Set([...lowerRows, ...upperRows, ...profileRows, top])].sort((a,b) => a - b);
+  const positions = [], uvs = [], indices = [];
+  const openingDepth = frontDepthAt(0, top, true);
+  for (const [row, y] of rows.entries()) {
+    const rise = Math.max(0, lower + radius - y);
+    const halfWidth = width / 2 - radius + Math.sqrt(Math.max(0, radius ** 2 - rise ** 2));
+    for (let column = 0; column <= columns; column++) {
+      const x = halfWidth * (2 * column / columns - 1);
+      // Straighten the opening with a depth offset that stays smooth below it.
+      const mouthOffset = openingDepth - frontDepthAt(x, top, true);
+      const z = frontDepthAt(x, y, true) + mouthOffset + .09;
+      positions.push(x, y, z);
+      uvs.push(x / width + .5, (y - lower) / height);
+      if (row > 0 && column < columns) {
+        const a = (row - 1) * stride + column;
+        const b = a + stride;
+        indices.push(a, a + 1, b, b, a + 1, b + 1);
+      }
+    }
   }
-  for (let i = 0; i <= 8; i++) {
-    const angle = -Math.PI/2 + (i/8)*Math.PI/2;
-    points.push([width/2 - radius + Math.cos(angle)*radius, lower+radius + Math.sin(angle)*radius]);
+
+  // Give the cut leather its thickness using the same perimeter as the face.
+  // Duplicated boundary vertices keep the edge crisp under Studio lighting.
+  const last = rows.length - 1;
+  const boundary = [
+    ...Array.from({ length: stride }, (_, i) => i),
+    ...Array.from({ length: last }, (_, i) => (i + 1) * stride + columns),
+    ...Array.from({ length: columns }, (_, i) => last * stride + columns - i - 1),
+    ...Array.from({ length: last - 1 }, (_, i) => (last - i - 1) * stride),
+  ];
+  const edge = positions.length / 3;
+  for (const [index, vertex] of boundary.entries()) {
+    const [x, y, z] = positions.slice(vertex * 3, vertex * 3 + 3);
+    const uv = uvs.slice(vertex * 2, vertex * 2 + 2);
+    const innerZ = y === top ? z - .065 : frontDepthAt(x, y) - .014;
+    positions.push(x,y,z,x,y,innerZ);
+    uvs.push(...uv,...uv);
+    const face = edge + index * 2;
+    const next = edge + ((index + 1) % boundary.length) * 2;
+    indices.push(face, face + 1, next, next, face + 1, next + 1);
   }
-  points.push([width/2,top]);
-  const positions = [0, lower+height/2, depthAt(lower+height/2)+uplift];
-  const uvs = [.5,.5], indices = [];
-  points.forEach(([x,y], index) => {
-    positions.push(x,y,depthAt(y)+uplift);
-    uvs.push(x/width+.5,(y-lower)/height);
-    indices.push(0,index+1,(index+1)%points.length+1);
-  });
+
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(positions,3));
   geometry.setAttribute('uv', new Float32BufferAttribute(uvs,2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
-  return { geometry, points };
+  return geometry;
 }
 
-const externalPocket = pocket(10,6,2.15,.94,.105);
-add('Front patch pocket 10 by 6 inches', externalPocket.geometry, 'Body Leather');
-const pocketEdge = externalPocket.points.map(([x,y]) => new Vector3(x,y,depthAt(y)+.12));
-pocketEdge.push(pocketEdge[0].clone());
-add('Front pocket finished edge', new TubeGeometry(new CatmullRomCurve3(pocketEdge),72,.025,5), 'Thread');
+add('Front patch pocket 10 by 6 inches', pocket(10,6,2.15,.94), 'Body Leather');
 
 function ribbon(points, width, thickness, steps = 56) {
   const center = new CatmullRomCurve3(points.map(point => new Vector3(...point)));

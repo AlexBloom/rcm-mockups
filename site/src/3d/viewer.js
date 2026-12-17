@@ -1,5 +1,5 @@
 import {
-  ACESFilmicToneMapping, Color, DirectionalLight, HemisphereLight, PCFSoftShadowMap,
+  ACESFilmicToneMapping, DirectionalLight, HemisphereLight, PCFSoftShadowMap,
   PerspectiveCamera, PlaneGeometry, PMREMGenerator, Scene, Mesh, ShadowMaterial,
   SRGBColorSpace, TextureLoader, Vector3, WebGLRenderer,
 } from 'three';
@@ -153,7 +153,6 @@ export async function createDeluxeViewer(container) {
     const revision = ++materialRevision;
     materials.get('Hardware').color.set(selection.hardware.metal[1]);
     materials.get('Zipper Tape').color.set(selection.zipper.color);
-    materials.get('Thread').color.copy(new Color(selection.body.color).multiplyScalar(.54));
     selectedTextures = Promise.allSettled(leatherSlots.map(async ([name, slot]) => {
       const material = materials.get(name);
       const leather = selection[slot];

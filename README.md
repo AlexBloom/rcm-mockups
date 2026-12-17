@@ -27,9 +27,9 @@ Start the server only when `lsof` reports no listener. It serves the static buil
 
 ## Deluxe Tote 3D exploration
 
-On SKU 104, select **3D preview** to orbit the closed tote, compare three light setups, adjust key intensity and see updates from the same body, strap, hardware and zipper inputs used by the 2D proof. **Download GLB** exports the current material selections with embedded leather textures. Use the 2D proof for logo review.
+On SKU 104, select **3D preview** to orbit the closed tote under the default Studio light. You can compare three light setups, adjust key intensity and see updates from the same body, strap, hardware and zipper inputs used by the 2D proof. **Download GLB** exports the current material selections with embedded leather textures. Use the 2D proof for logo review.
 
-- The [base GLB](site/assets/models/104-deluxe-tote.glb) has named material slots for body leather, strap leather, hardware, zipper tape and thread.
+- The [base GLB](site/assets/models/104-deluxe-tote.glb) has named material slots for body leather, strap leather, hardware and zipper tape.
 - Edit the [model generator](scripts/generate-deluxe-model.mjs) to tune the taper, gussets, soft corners, pocket, handles and shoulder strap. Dimensions inside the generator are in inches and the GLB scene is scaled to meters. The model follows the 14″ base, 17″ zipper, 11.5″ height, 4.5″ depth, 10″ × 6″ pocket and 3.5″ handle-drop specifications. The closed bag's sculpting and strap drape are approximations for review.
 - Edit the `profiles` in the [viewer](site/src/3d/viewer.js) to tune key, fill, rim and environment lighting. The browser lighting rig is separate from the model file, so the GLB can be relit in another tool.
 - Run `npm run generate:model` after geometry edits, then `npm run build`. The loader and Three.js code are fetched only when someone opens SKU 104's 3D mode.
