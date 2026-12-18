@@ -1,12 +1,13 @@
 import {
   ACESFilmicToneMapping, Box3, Color, DirectionalLight, HemisphereLight,
-  MirroredRepeatWrapping, PCFSoftShadowMap, PerspectiveCamera, PlaneGeometry,
-  PMREMGenerator, Scene, Mesh, ShadowMaterial, SRGBColorSpace, TextureLoader,
+  MirroredRepeatWrapping, PCFShadowMap, PerspectiveCamera,
+  PMREMGenerator, Scene, SRGBColorSpace, TextureLoader,
   Vector3, WebGLRenderer,
 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { contactShadow, grainMap, metalReflections, wovenTape } from './studio.js';
 import { createCatalogModel } from './catalog-model.js';
 import { createCatalogLogoStamp, createLogoStamp } from './logo-stamp.js';
 
@@ -67,12 +68,12 @@ function catalogModel(product,scene) {
 
 export async function createProductViewer(container,product) {
   const renderer = new WebGLRenderer({ antialias:true, alpha:true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+  renderer.setPixelRatio(Math.min(Math.max(devicePixelRatio,1.5),2));
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.13;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.type = PCFShadowMap;
   const scene = new Scene();
   const camera = new PerspectiveCamera(36,1,.003,10);
   const environment = new RoomEnvironment();
@@ -80,6 +81,7 @@ export async function createProductViewer(container,product) {
   const envTarget = pmrem.fromScene(environment,.045);
   scene.environment = envTarget.texture;
   scene.environmentIntensity = studio.environment;
+  const reflections=product.hardware.length ? metalReflections(pmrem) : null;
   environment.dispose();
   pmrem.dispose();
 
@@ -89,18 +91,15 @@ export async function createProductViewer(container,product) {
   key.castShadow = true;
   key.shadow.mapSize.set(1024,1024);
   key.shadow.bias = -.0002;
-  key.shadow.radius = 3;
+  key.shadow.radius = 2.5;
   scene.add(key,key.target,fill,rim);
-  const ground = new Mesh(new PlaneGeometry(8,8),new ShadowMaterial({ opacity:.13 }));
-  ground.rotation.x=-Math.PI/2;
-  ground.receiveShadow=true;
-  scene.add(ground);
-
+  const ground=contactShadow(renderer,scene);
   const deluxe = product.sku==='104';
   let model;
   try {
     model=deluxe ? await deluxeModel(scene) : catalogModel(product,scene);
   } catch (error) {
+    reflections?.dispose();
     envTarget.dispose();
     renderer.dispose();
     throw error;
@@ -112,6 +111,18 @@ export async function createProductViewer(container,product) {
     node.receiveShadow=true;
     for (const material of [].concat(node.material)) materials.set(material.name,material);
   });
+  const hardware=materials.get('Hardware');
+  if (hardware && reflections) {
+    hardware.envMap=reflections.texture;
+    hardware.envMapIntensity=1.05;
+    hardware.metalness=.95;
+    hardware.roughness=.20;
+  }
+  const tape=materials.get('Zipper Tape');
+  if (tape) {
+    tape.map=tape.bumpMap=wovenTape();
+    tape.bumpScale=.32;
+  }
   let view=product.views[0];
   let activeGroup=model.display(view);
   let stampedArtwork;
@@ -141,13 +152,13 @@ export async function createProductViewer(container,product) {
       rim.position.add(aim);
     }
     Object.assign(key.shadow.camera,{ left:-.46*scale,right:.46*scale,top:.52*scale,bottom:-.52*scale,near:.1*scale,far:2*scale });
-    key.shadow.normalBias=.003*scale;
+    key.shadow.normalBias=.00085*scale;
     key.shadow.camera.updateProjectionMatrix();
-    ground.position.y=deluxe ? -.006 : bounds.min.y-.002*scale;
+    ground(bounds,view);
   }
   function resetCamera() {
     activeGroup.updateWorldMatrix(true,true);
-    const bounds=new Box3().setFromObject(activeGroup);
+    const bounds=new Box3().setFromObject(activeGroup,true);
     lightFor(bounds);
     if (deluxe) {
       const detail=view==='interior';
@@ -192,44 +203,74 @@ export async function createProductViewer(container,product) {
   const cache=new Map();
   const leatherSlots=[
     ['Body Leather','body',1],['Strap Leather','strap',1],
-    ['Leather Edge','body',.72],['Interior Leather','body',.67],
+    ['Leather Edge','body',.54],['Interior Leather','body',.67],['Flesh Side','body',.55],
   ];
+  const sheen={ WB:.48, NE:.54, AD:.61, OT:.63, RM:.72, CS:.90 };
   let materialRevision=0;
   let currentMaterials;
   let selectedTextures=Promise.resolve([]);
   function getTexture(source) {
-    if (!cache.has(source)) {
+    if (cache.has(source)) {
+      const entry=cache.get(source);
+      cache.delete(source);
+      cache.set(source,entry);
+    } else {
       const texture=new TextureLoader().loadAsync(source).then(value=>{
         value.colorSpace=SRGBColorSpace;
         value.flipY=false;
         value.wrapS=value.wrapT=MirroredRepeatWrapping;
         value.anisotropy=Math.min(renderer.capabilities.getMaxAnisotropy(),8);
-        return value;
-      }).catch(error=>{ cache.delete(source); throw error; });
+        return {color:value,grain:grainMap(value)};
+      }).catch(error=>{ if (cache.get(source)===texture) cache.delete(source); throw error; });
       cache.set(source,texture);
     }
     return cache.get(source);
   }
   function setMaterials(selection) {
-    if (currentMaterials && ['body','strap','hardware','zipper'].every(key=>currentMaterials[key]===selection[key])) return;
+    const previous=currentMaterials;
+    if (previous && ['body','strap','hardware','zipper'].every(key=>previous[key]===selection[key])) return;
     currentMaterials=selection;
-    const revision=++materialRevision;
-    if (selection.hardware) materials.get('Hardware')?.color.set(selection.hardware.metal[1]);
+    if (selection.hardware) hardware?.color.set(selection.hardware.id==='brass' ? '#eac27b' : '#d3d5d6');
     if (selection.zipper) materials.get('Zipper Tape')?.color.set(selection.zipper.color);
+    if (previous && previous.body===selection.body && previous.strap===selection.strap) {
+      render();
+      return;
+    }
+    const revision=++materialRevision;
     materials.get('Stitching')?.color.copy(new Color(selection.body.color).multiplyScalar(.53));
     selectedTextures=Promise.allSettled(leatherSlots.filter(([name])=>materials.has(name)).map(async ([name,slot,tint])=>{
       const material=materials.get(name);
       const leather=selection[slot] ?? selection.body;
+      const family=leather.id.slice(0,2);
+      material.roughness=tint<1 ? .86 : sheen[family] ?? .68;
       material.map=null;
+      material.bumpMap=null;
       material.color.set(leather.color).multiplyScalar(tint);
       material.needsUpdate=true;
       const texture=await getTexture(leather.texture);
       if (revision!==materialRevision) return;
-      material.map=texture;
+      if (name==='Flesh Side') {
+        // The wallet fold exposes the softer, lighter reverse of the hide.
+        material.emissive.copy(new Color(leather.color)).lerp(new Color('#ba8957'),.62).multiplyScalar(.52);
+      }
+      material.map=texture.color;
+      material.bumpMap=texture.grain;
+      material.bumpScale=family==='CS' ? .16 : .29;
       material.color.setRGB(tint,tint,tint);
       material.needsUpdate=true;
-      render();
-    }));
+    })).then(results=>{
+      if (revision===materialRevision) {
+        // The active body and strap have just been touched. Release older
+        // scan pairs so browsing every swatch doesn't exhaust mobile GPUs.
+        while (cache.size>6) {
+          const [source,pending]=cache.entries().next().value;
+          cache.delete(source);
+          pending.then(({color,grain})=>{ color.dispose(); grain.dispose(); },()=>{});
+        }
+        render();
+      }
+      return results;
+    });
     render();
   }
   function setView(next) {

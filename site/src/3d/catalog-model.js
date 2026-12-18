@@ -1,16 +1,15 @@
 import {
-  BufferGeometry, CatmullRomCurve3, Float32BufferAttribute, Group,
+  Box2, BufferGeometry, Float32BufferAttribute, Group,
   ExtrudeGeometry, Matrix4, Mesh, MeshStandardMaterial, Path, Quaternion, Shape, SphereGeometry,
-  TorusGeometry, Vector2, Vector3,
+  Vector2, Vector3,
 } from 'three';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { TessellateModifier } from 'three/addons/modifiers/TessellateModifier.js';
+import { carryHandles, closure, doppHandle, keyHardware, shoulderStrap, wristlet, zipper } from './leatherwork.js';
 
 const inch = .0254;
-const bodyTile = 17.5;
-const strapTile = 9;
+const tileSize = span => clamp(span * 1.18, 5.25, 17.5);
 const flatDepth = {
   '01': .34, '02': .32, '03': .32, '04': .42, '05': .26,
   '06': .15, '07': .15, '08': .29, '12': .30, '13': .12, '14': .12,
@@ -50,8 +49,10 @@ function drawing(product, view) {
   const paths = new SVGLoader().parse('<svg xmlns="http://www.w3.org/2000/svg">' +
     art.layers.map(([, path]) => `<path fill-rule="evenodd" d="${path}"/>`).join('') + '</svg>').paths;
   const point = (x, y) => new Vector2((x - (left + right) / 2) * sx, (bottom - y) * sy);
+  const tile = tileSize(Math.max(width,height));
+  let cut=0;
   return { ...art, width, height, sx, sy, point,
-    parts: art.layers.map(([type], i) => ({ type, path: paths[i] })),
+    parts: art.layers.map(([type], i) => ({ type, path: paths[i], tile, cut:type==='panel' ? ++cut : 0 })),
   };
 }
 
@@ -61,6 +62,11 @@ function shapes(part, map) {
     const transform = points => points.map(p => map(p.x, p.y));
     const shape = new Shape(transform(outline.shape));
     shape.holes = outline.holes.map(hole => new Path(transform(hole)));
+    if (part.mount) {
+      const hole = new Path();
+      hole.absarc(...part.mount,.113,0,Math.PI*2,true);
+      shape.holes.push(hole);
+    }
     return shape;
   });
 }
@@ -74,25 +80,20 @@ function geometryFrom(positions, indices, uv) {
   return geometry;
 }
 
-function leatherUV(geometry, tile) {
-  const points = geometry.attributes.position;
-  const normals = geometry.attributes.normal;
-  const uv = [];
-  for (let i = 0; i < points.count; i++) {
-    const x = points.getX(i), y = points.getY(i), z = points.getZ(i);
-    if (Math.abs(normals.getZ(i)) > .5) uv.push(.42 + x / tile, .24 + y / tile);
-    else if (Math.abs(normals.getX(i)) > Math.abs(normals.getY(i))) uv.push(.42 + z / tile, .24 + y / tile);
-    else uv.push(.42 + x / tile, .24 + z / tile);
-  }
-  geometry.setAttribute('uv', new Float32BufferAttribute(uv, 2));
-}
-
 function plate(parent, name, part, map, surface, thickness, material, reverse = false, curved = false) {
   const outlines = shapes(part, map);
   if (!outlines.length) return null;
   const bevel = Math.min(.015, thickness * .22);
   let geometry = new ExtrudeGeometry(outlines, { depth: thickness, bevelEnabled: true,
     bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 12, steps: 1 });
+  // Use the extrusion's face-local projection before bending the leather.
+  // Switching axes vertex by vertex sheared the grain across bevel triangles.
+  const uv = geometry.attributes.uv;
+  // Give each pocket its own cut of the selected hide. The grain on adjacent
+  // pieces should stay the same size without continuing across their seams.
+  const phase = part.cut * 2.40;
+  const u = .5+.145*Math.sin(phase), v = .11+.13*(1-Math.cos(phase));
+  for (let i=0;i<uv.count;i++) uv.setXY(i,u+uv.getX(i)/part.tile,v+uv.getY(i)/part.tile);
   if (curved) geometry = new TessellateModifier(.20, 8).modify(geometry);
   const points = geometry.attributes.position;
   const normals = geometry.attributes.normal;
@@ -109,7 +110,6 @@ function plate(parent, name, part, map, surface, thickness, material, reverse = 
     normal.set(side*(normals.getX(i)-nz*slopeX),normals.getY(i)-nz*slopeY,side*nz).normalize();
     normals.setXYZ(i,normal.x,normal.y,normal.z);
   }
-  leatherUV(geometry, part.type === 'strap' ? strapTile : bodyTile);
   return add(parent, name, geometry, material);
 }
 
@@ -124,12 +124,12 @@ function outlineAt(points, y) {
   return hits.length ? [Math.min(...hits), Math.max(...hits)] : undefined;
 }
 
-function bagShell(parent, profile, width, depth, height, open, materials) {
+function bagShell(parent, profile, width, height, open, dopp, materials) {
   const positions = [], uv = [], indices = [];
-  const sides = 72;
-  const averageTile = (width + depth) / 1.12;
+  const sides = dopp ? 192 : 96;
+  const averageTile = tileSize(Math.max(width,height));
   const ringSize = sides + 1;
-  const roundness = .48;
+  const roundness = profile[0].roundness;
   const makeShell = (inner = false) => {
     const offset = positions.length / 3;
     for (const { y, center, halfWidth, halfDepth } of profile) {
@@ -138,15 +138,24 @@ function bagShell(parent, profile, width, depth, height, open, materials) {
       let distance = 0;
       for (let i = 0; i <= sides; i++) {
         const angle = i / sides * Math.PI * 2 - Math.PI / 2;
-        const x = center + Math.max(.015, halfWidth - inset) * signedPow(Math.sin(angle), roundness);
-        const z = Math.max(.015, halfDepth - inset) * signedPow(Math.cos(angle), roundness);
+        const sin = Math.sin(angle);
+        let x = center + Math.max(.015, halfWidth - inset) * signedPow(Math.abs(sin)<1e-8 ? 0 : sin, roundness);
+        const z = Math.max(.015, halfDepth - inset) * signedPow(Math.abs(Math.cos(angle)) < 1e-8 ? 0 : Math.cos(angle), roundness);
+        if (dopp) {
+          // Both ends fold inward where the handle is captured by the gusset.
+          const tuck = (Math.abs(z)-1.80)/.095;
+          const fade = clamp(Math.min(y,height-y-.28)/.58,0,1);
+          x -= Math.sign(sin)*fade*.13*Math.exp(-tuck*tuck);
+        }
         const previous = ring.at(-1);
         if (previous) distance += Math.hypot(x - previous.x, z - previous.z);
         ring.push({ x, z, distance });
       }
       for (const point of ring) {
         positions.push(point.x, inner ? Math.max(.12, y) : y, point.z);
-        uv.push(.08 + 2 * point.distance / distance, .13 + y / averageTile);
+        // Keep the center of the grain fixed as the side seams taper.
+        const arc = point.distance < distance/2 ? point.distance : distance-point.distance;
+        uv.push(.5+(arc-distance/4)/averageTile,.13+y/averageTile);
       }
     }
     for (let row = 0; row < profile.length - 1; row++) for (let i = 0; i < sides; i++) {
@@ -174,14 +183,20 @@ function bagShell(parent, profile, width, depth, height, open, materials) {
   const outer = makeShell();
   cap(outer, true, 0);
   const top = (profile.length - 1) * ringSize;
-  const exterior = add(parent, 'Soft leather body and gussets', geometryFrom(positions, indices, uv), materials.body);
+  const shell = geometryFrom(positions,indices,uv);
+  const normals = shell.attributes.normal;
+  for (let i=0;i<=top;i+=ringSize) {
+    const seam = new Vector3().fromBufferAttribute(normals,i).add(new Vector3().fromBufferAttribute(normals,i+sides)).normalize();
+    for (const j of [i,i+sides]) normals.setXYZ(j,seam.x,seam.y,seam.z);
+  }
+  const exterior = add(parent,'Soft leather body and gussets',shell,materials.body);
   if (open) {
     const before = indices.length;
     const inner = makeShell(true);
     cap(inner, false, .12);
     for (let i = 0; i < sides; i++) {
       const a = top + i, b = inner + top + i;
-      indices.push(a,b,a+1,b,b+1,a+1);
+      indices.push(a,a+1,b,b,a+1,b+1);
     }
     // The inside and rolled rim share the same grain with a darker leather tone.
     add(parent, 'Open tote lining and rim', geometryFrom(positions, indices.slice(before), uv), materials.lining);
@@ -193,7 +208,7 @@ function bagShell(parent, profile, width, depth, height, open, materials) {
   return exterior;
 }
 
-function bagProfile(art, depth, open, dopp) {
+function bagProfile(art, depth, open, dopp, satchel) {
   const points = shapes(art.parts[0], art.point)[0].getPoints(20);
   const h = art.height;
   const rows = Array.from({ length: 45 }, (_, i) => h * i / 44);
@@ -201,12 +216,14 @@ function bagProfile(art, depth, open, dopp) {
     const [left, right] = outlineAt(points, clamp(y, .002, h - .002)) ?? [-art.width / 2, art.width / 2];
     const t = y / h;
     const width = (right - left) / 2;
-    const base = dopp ? 1-.08*(2*t-1)**6 : .82 + .18 * Math.sin(Math.PI * t);
+    const base = dopp ? 1-.08*(2*t-1)**6 : open || satchel
+      ? .82+.18*Math.sin(Math.PI*t) : 1-.17*Math.exp(-t*28);
     const closure = clamp((1-t)/.52,0,1);
     const taper=closure*closure*(3-2*closure);
-    const top = open ? .72+.28*taper : dopp ? 1 : .12+.88*taper;
-    const halfDepth = Math.max(.055, depth / 2 * base * top * Math.min(1, width / (art.width * .2)));
-    return { y, center: (right + left) / 2, halfWidth: Math.max(.015, width), halfDepth };
+    const fold = Math.max(0,1-(h-y)/1.13);
+    const top = satchel ? Math.sqrt(1-fold*fold) : open ? .72+.28*taper : dopp ? 1 : 1-.895*t**1.60;
+    const halfDepth = Math.max(open || dopp || satchel ? .055 : .18, depth / 2 * base * top * Math.min(1, width / (art.width * .2)));
+    return { y, center: (right + left) / 2, halfWidth: Math.max(.015, width), halfDepth, roundness: dopp ? .27 : .48 };
   });
   const surface = (x, y) => {
     const row = clamp(y / h, 0, 1) * (profile.length - 1);
@@ -214,45 +231,16 @@ function bagProfile(art, depth, open, dopp) {
     const t = row % 1;
     const interpolate = key => a[key] * (1 - t) + b[key] * t;
     const ratio = clamp(Math.abs(x - interpolate('center')) / interpolate('halfWidth'), 0, .9999);
-    return interpolate('halfDepth') * (1 - ratio ** (2 / .48)) ** (.48 / 2);
+    return interpolate('halfDepth') * (1 - ratio ** (2 / a.roundness)) ** (a.roundness / 2);
   };
   return { profile, surface };
-}
-
-// A real, thin leather ribbon with UV distances measured along its curve.
-function ribbon(points, width, thickness, tile = strapTile, acrossAxis = new Vector3(0,0,1)) {
-  const center = new CatmullRomCurve3(points);
-  const steps = Math.max(24, Math.ceil(center.getLength() * 5));
-  const length = center.getLength();
-  const section = [[-.5,-.5,0],[.5,-.5,width],[.5,.5,width+thickness],
-    [-.5,.5,2*width+thickness],[-.5,-.5,2*(width+thickness)]];
-  const positions = [], uv = [], indices = [];
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const p = center.getPointAt(t), tangent = center.getTangentAt(t);
-    const across = acrossAxis.clone().cross(tangent).normalize();
-    const normal = tangent.clone().cross(across).normalize();
-    for (const [lateral, offset, distance] of section) {
-      const q = p.clone().addScaledVector(across,lateral*width).addScaledVector(normal,offset*thickness);
-      positions.push(q.x,q.y,q.z);
-      uv.push(.37+distance/tile,.22+t*length/tile);
-    }
-    if (i < steps) for (let j = 0; j < 4; j++) {
-      const a = i * 5 + j, b = a + 1;
-      indices.push(a,b,a+5,b,b+5,a+5);
-    }
-  }
-  indices.push(0,3,2,0,2,1);
-  const end = steps * 5;
-  indices.push(end,end+1,end+2,end,end+2,end+3);
-  return geometryFrom(positions,indices,uv);
 }
 
 function stitches(parent, art, part, surface, reverse, material) {
   const side = reverse ? -1 : 1;
   const segments = [];
-  const thickness = Math.max(.011, Math.min(.021, art.width / 650));
-  const dash = new RoundedBoxGeometry(.08, thickness, thickness, 1, thickness * .4);
+  const thickness = clamp(art.width/500,.014,.026);
+  const dash = new SphereGeometry(1,8,4).scale(.044,thickness*.58,thickness*.58);
   const direction = new Vector3(1,0,0);
   for (const contour of part.path.subPaths) {
     const length = contour.getLength();
@@ -275,65 +263,18 @@ function stitches(parent, art, part, surface, reverse, material) {
   if (segments.length) add(parent, 'Stitched seam', mergeGeometries(segments), material);
 }
 
-function zipper(parent, art, materials, dopp = false) {
-  const w = art.width, h = art.height;
-  const span = w - .46, tapeWidth = .42;
-  add(parent, 'Zipper tape', new RoundedBoxGeometry(span,.065,tapeWidth,1,.022), materials.zipper,new Vector3(0,h+.015,0));
-  const tooth = new RoundedBoxGeometry(.073,.055,.115,1,.013);
-  const number = Math.max(1,Math.floor(span/.139));
-  const teeth = Array.from({ length: number }, (_, i) => tooth.clone().translate(
-    -span/2 + (i+.5)*span/number,h+.071,i%2 ? -.016 : .016));
-  add(parent,'Rounded staggered zipper teeth',mergeGeometries(teeth),materials.hardware);
-  const [x] = art.slider ? art.point(...art.slider).toArray() : [w*.4];
-  const slideX = clamp(x,-w*.45,w*.45);
-  add(parent,'Zipper slider',new RoundedBoxGeometry(.38,.11,.28,1,.035),materials.hardware,new Vector3(slideX,h+.13,0));
-  const pull = [[slideX,h+.18,0],[slideX+.20,h+.27,.12],[slideX+.46,h+.11,.21],[slideX+.60,h-.31,.27]]
-    .map(p => new Vector3(...p));
-  add(parent,'Leather zipper pull',ribbon(pull,.23,.075,bodyTile),materials.body);
-  if (dopp) {
-    add(parent,'End zipper tape',new RoundedBoxGeometry(.09,h*.43,.42,1,.026),materials.zipper,new Vector3(w/2-.05,h*.78,0));
-    const endTeeth = Array.from({ length: Math.floor(h*.43/.139) }, (_, i) =>
-      tooth.clone().rotateZ(Math.PI/2).translate(w/2,h*.98-i*.139,i%2 ? -.016 : .016));
-    if (endTeeth.length) add(parent,'End zipper teeth',mergeGeometries(endTeeth),materials.hardware);
-  }
-}
-
-function shoulder(parent, art, surface, materials, depth) {
-  const { width:w,height:h } = art;
-  const x = w*.44, y = h*.84;
-  const back = -surface(x,y) - .14;
-  const path = [
-    [-x,y,back],[-w*.53,h*.62,-depth*.42],[-w*.49,h*.28,-depth*.63],
-    [-w*.31,.30,-depth*.63],[w*.04,.18,-depth*.67],[w*.40,.35,-depth*.59],
-    [w*.57,h*.35,-depth*.32],[w*.59,h*.64,-depth*.26],[x,y,back],
-  ].map(p => new Vector3(...p));
-  add(parent,'Continuous shoulder strap',ribbon(path,.70,.11),materials.strap);
-  add(parent,'Shoulder strap adjuster',new TorusGeometry(.32,.036,8,18),materials.hardware,
-    new Vector3(w*.51,h*.30,-depth*.35)).scale.set(.8,1.28,1);
-}
-
 function createBag(product, root, materials, front, back) {
   const open = product.category === 'Totes';
   const dopp = product.sku === '16';
   const depth = product.details.Depth ? dimensions(product.details.Depth)[0] : bagDepth[product.sku] ?? 2;
-  const { profile, surface } = bagProfile(front, depth, open, dopp);
-  const body = bagShell(root,profile,front.width,depth,front.height,open,materials);
+  const { profile, surface } = bagProfile(front, depth, open, dopp, product.sku==='106');
+  const body = bagShell(root,profile,front.width,front.height,open,dopp,materials);
   const panels = [body];
   for (const [art, reverse] of [[front,false],[back,true]]) {
     for (const part of art.parts.slice(1)) {
       if (part.type === 'panel') {
-        const mesh = plate(root,'Leather patch / flap',part,art.point,(x,y)=>surface(x,y)+.042,.085,materials.body,reverse,true);
+        const mesh = plate(root,'Leather patch / flap',part,art.point,(x,y)=>surface(x,y)+.012,.085,materials.body,reverse,true);
         if (mesh) panels.push(mesh);
-      }
-      if (part.type === 'strap' && !dopp) {
-        const base = (x,y) => {
-          const h = front.height;
-          return surface(x,Math.min(y,h)) + .075 + Math.max(0,y-h) * .015;
-        };
-        plate(root,'Leather carry handle / mounting tab',part,art.point,base,.12,materials.strap,reverse,true);
-      }
-      if (part.type === 'ring' || part.type === 'metal') {
-        plate(root,'Metal attachment',part,art.point,(x,y)=>surface(x,y)+.14,.075,materials.hardware,reverse);
       }
       if (part.type === 'stitch') {
         const panelPart = art.parts.slice(1).find(p=>p.type==='panel');
@@ -343,36 +284,19 @@ function createBag(product, root, materials, front, back) {
           const span = outlineAt(points,y);
           return span && x >= span[0] && x <= span[1];
         });
-        stitches(root,art,part,(x,y)=>surface(x,y)+(insidePanel(reverse ? -x : x,y) ? .15 : .014),reverse,materials.stitch);
+        stitches(root,art,part,(x,y)=>surface(x,y)+(insidePanel(reverse ? -x : x,y) ? .112 : .006),reverse,materials.stitch);
       }
     }
-    for (const [x,y] of art.rivets ?? []) {
-      const p = art.point(x,y);
-      const side = reverse ? -1 : 1;
-      const rivet = add(root,'Handle rivet',new SphereGeometry(.095,12,8),materials.hardware,
-        new Vector3(p.x*side,p.y,side*(surface(p.x*side,p.y)+.205)));
-      rivet.scale.z = .45;
-    }
   }
-  if (front.features?.includes('shoulder')) {
-    shoulder(root,front,surface,materials,depth);
-    if (product.sku === '106') for (const sign of [-1,1]) {
-      add(root,'Shoulder attachment ring',new TorusGeometry(.27,.058,8,22),materials.hardware,
-        new Vector3(sign*front.width*.44,front.height*.84,-surface(sign*front.width*.44,front.height*.84)-.10));
-    }
+  const spec = { width:front.width, height:front.height, sku:product.sku, depth, surface, profile };
+  if (open) {
+    const mounts = front.rivets.map(p=>front.point(...p));
+    const rivets = mounts.slice(0,2).map(p=>p.y);
+    carryHandles(root,materials,{...spec,drop:11,spacing:Math.abs(mounts[0].x)*2,rivets});
   }
-  if (front.features?.includes('zip')) zipper(root,front,materials,dopp);
-  if (dopp) {
-    const w=front.width, h=front.height;
-    const section=profile[Math.round((profile.length-1)/2)];
-    const z=section.halfDepth*.82;
-    const x=section.center+section.halfWidth*(1-.82**(2/.48))**(.48/2);
-    const points = [[x+.01,h*.5,-z],[w*.52,h*.5,-z*.55],[w*.55,h*.5,0],
-      [w*.52,h*.5,z*.55],[x+.01,h*.5,z]].map(p=>new Vector3(...p));
-    const handle = ribbon(points,.72,.13,strapTile,new Vector3(1,0,0));
-    // The end handle lies across the depth of the bag.
-    add(root,'End carry handle',handle,materials.strap);
-  }
+  if (front.features?.includes('shoulder')) shoulderStrap(root,materials,spec);
+  if (front.features?.includes('zip')) zipper(root,materials,spec);
+  if (dopp) doppHandle(root,materials,spec);
   return panels;
 }
 
@@ -380,65 +304,42 @@ function leatherPlate(root, art, materials, thickness, z) {
   return plate(root, 'Leather body', art.parts[0],art.point,()=>z,thickness,[materials.body,materials.edge]);
 }
 
-function flatLayers(root, art, materials, start, reverse = false, includePull = true) {
+function flatLayers(root, art, materials, start, reverse = false) {
+  const layers = [];
   const panels = [];
-  const panelOutlines = art.parts.filter(p=>p.type==='panel').map(part =>
-    shapes(part,art.point).map(outline => outline.getPoints()));
-  let depth = start;
+  // Adjacent pockets share the same backing. Only overlapping pieces add depth.
+  for (const part of art.parts.filter(p=>p.type==='panel')) {
+    const outlines = shapes(part,art.point).map(shape=>shape.getPoints());
+    const bounds = new Box2().setFromPoints(outlines.flat()).expandByScalar(-.025);
+    let z = start;
+    for (const layer of layers) if (bounds.intersectsBox(layer.bounds)) z=Math.max(z,layer.top-.012);
+    const mesh=plate(root,'Leather pocket or flap',part,art.point,()=>z,.047,[materials.body,materials.edge],reverse);
+    if (mesh) panels.push(mesh);
+    layers.push({ bounds, outlines, top:z+.057 });
+  }
+  const layerAt = (x,y) => {
+    let level = start+.006;
+    const rayX = reverse ? -x : x;
+    for (const layer of layers) {
+      if (layer.outlines.some(outline=>{
+        const span=outlineAt(outline,y);
+        return span && rayX>=span[0] && rayX<=span[1];
+      })) level = Math.max(level,layer.top);
+    }
+    return level;
+  };
   for (const part of art.parts.slice(1)) {
-    if (part.type === 'panel') {
-      const mesh = plate(root,'Leather pocket or flap',part,art.point,()=>depth,.047,[materials.body,materials.edge],reverse);
-      if (mesh) panels.push(mesh);
-      depth += .057;
-    }
-    if (part.type === 'strap' || includePull && part.type === 'pull') {
-      plate(root,'Leather pull / tab',part,art.point,()=>start-.025,.085,
-        part.type === 'strap' ? materials.strap : materials.body,reverse);
-    }
-    if (part.type === 'metal' || includePull && part.type === 'ring') {
-      plate(root,'Hardware',part,art.point,()=>depth,.055,materials.hardware,reverse);
-    }
-    if (part.type === 'stitch' || part.type === 'detail') {
-      // Trace at the height of the leather layer beneath each stitch.
-      const last = depth;
-      const layerAt = (x,y) => {
-        const sign = reverse ? -1 : 1;
-        const rayX = sign*x;
-        let level = start+.009;
-        for (const [index,outlines] of panelOutlines.entries()) {
-          if (outlines.some(outline=>{
-            const span=outlineAt(outline,y);
-            return span && rayX>=span[0] && rayX<=span[1];
-          })) level = start+(index+1)*.057+.007;
-        }
-        return Math.min(last+.007,level);
-      };
+    if (part.type==='stitch' || part.type==='detail') {
       stitches(root,art,part,layerAt,reverse,materials.stitch);
+    }
+    if (part.type==='metal') {
+      const bounds = new Box2().setFromPoints(shapes(part,art.point).flatMap(s=>s.getPoints()));
+      const {x,y} = bounds.getCenter(new Vector2());
+      const kind = art.parts[0].mount ? (y>art.height/2 ? 'Socket' : 'Stud') : 'Magnetic closure';
+      closure(root,materials,[x,y,layerAt(x,y)+.018],kind);
     }
   }
   return panels;
-}
-
-function keyHardware(root, art, materials) {
-  const point = art.point((art.bounds[0]+art.bounds[2])/2,art.bounds[1]+19.5);
-  const radius = art.features.includes('split') ? .35 : .31;
-  const center = new Vector3(point.x,point.y+radius*.84,.035);
-  if (art.features.includes('split')) {
-    const ring = add(root,'Split key ring',new TorusGeometry(radius,.041,10,36),materials.hardware,center);
-    ring.rotation.set(.35,.25,-.12);
-    add(root,'Split ring second turn',new TorusGeometry(radius,.033,9,36,Math.PI*1.76),materials.hardware,
-      center.clone().add(new Vector3(0,0,.062))).rotation.copy(ring.rotation);
-  } else {
-    const beads = [];
-    for (let i=0;i<25;i++) {
-      const a=i/25*Math.PI*2;
-      beads.push(new SphereGeometry(.044,10,8).translate(center.x+Math.cos(a)*radius*.82,
-        center.y+Math.sin(a)*radius*1.25,center.z+Math.cos(a)*.11));
-    }
-    add(root,'Ball chain',mergeGeometries(beads),materials.hardware);
-    add(root,'Chain clasp',new RoundedBoxGeometry(.10,.20,.10,1,.033),materials.hardware,
-      center.clone().add(new Vector3(radius*.74,0,.09))).rotation.z = -.32;
-  }
 }
 
 function makeRoot() {
@@ -481,18 +382,20 @@ export function createCatalogModel(product) {
     }
   } else {
     const thickness = flatDepth[product.sku] ?? .18;
+    if (product.sku==='02') front.parts[0].mount=[front.width/2-.48,front.height-.16];
     const body = leatherPlate(model.root,front,materials,thickness,-thickness/2);
+    if (front.parts[0].mount) wristlet(model.root,materials,[...front.parts[0].mount,0]);
     const frontPanels = flatLayers(model.root,front,materials,thickness/2+.008);
     const side = keychain ? 'vertical' : 'front';
     displays.set(side,model.group);
     projections.set(side,projection(model.root,front,[body,...frontPanels]));
     if (back) {
-      const backPanels = flatLayers(model.root,back,materials,thickness/2+.008,true,false);
+      const backPanels = flatLayers(model.root,back,materials,thickness/2+.008,true);
       projections.set('back',projection(model.root,back,[body,...backPanels],'back'));
       displays.set('back',model.group);
     }
     if (keychain) {
-      keyHardware(model.root,front,materials);
+      keyHardware(model.root,front,materials,thickness);
       displays.set('horizontal',model.group);
       const horizontal = projection(model.root,views.horizontal,[body]);
       const map = horizontal.map;
@@ -512,7 +415,12 @@ export function createCatalogModel(product) {
     const detail = makeRoot();
     const art = views[side];
     const thickness = side === 'interior' ? .10 : (flatDepth[product.sku] ?? .24) * .48;
-    const body = leatherPlate(detail.root,art,materials,thickness,-thickness/2);
+    if (product.sku==='02') art.parts[0].mount=[art.width/2-.235,art.height/2];
+    const backing = product.sku==='02' ? { ...materials,body:new MeshStandardMaterial({
+      name:'Flesh Side',color:'#ab8055',roughness:.95,
+    }) } : materials;
+    const body = leatherPlate(detail.root,art,backing,thickness,-thickness/2);
+    if (art.parts[0].mount) wristlet(detail.root,materials,[...art.parts[0].mount,0],true);
     const panels = flatLayers(detail.root,art,materials,thickness/2+.008);
     groups.push(detail.group);
     displays.set(side,detail.group);

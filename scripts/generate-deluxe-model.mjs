@@ -1,11 +1,9 @@
-import { writeFile } from 'node:fs/promises';
-import {
-  BoxGeometry, BufferGeometry, CatmullRomCurve3, Color, Float32BufferAttribute,
-  Group, Mesh, MeshStandardMaterial, SphereGeometry, TorusGeometry, Vector3,
-} from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createHash } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import { Box3, BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial } from 'three';
+import { carryHandles, shoulderStrap, zipper } from '../site/src/3d/leatherwork.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // The exporter reads its binary blob through FileReader in browsers.
 globalThis.FileReader = class {
@@ -17,12 +15,21 @@ globalThis.FileReader = class {
   }
 };
 
+// The catalog creates fittings at runtime, while 104 ships a baked copy.
+// Sign the inputs so CI catches stale hardware without comparing platform-
+// dependent floating point bytes in regenerated files.
+const output = new URL('../site/assets/models/104-deluxe-tote.glb',import.meta.url);
+const digest = createHash('sha256');
+for (const file of [import.meta.url,'../site/src/3d/leatherwork.js']) {
+  digest.update((await readFile(new URL(file,import.meta.url),'utf8')).replaceAll('\r\n','\n'));
+}
+const geometryRevision = digest.digest('hex').slice(0,16);
 const inches = 0.0254;
 const tote = new Group();
 tote.name = 'RCM 104 Deluxe Tote';
 tote.scale.setScalar(inches);
 tote.userData = {
-  sku: '104', units: 'meters',
+  sku: '104', units: 'meters', geometryRevision,
   bodyWidthInches: 14, zipperWidthInches: 17, heightInches: 11.5, depthInches: 4.5,
   pocketInches: [10, 6], handleDropInches: 3.5,
 };
@@ -54,7 +61,6 @@ const profile = [
 const sides = 72;
 const signedPow = (number, power) => Math.sign(number) * Math.abs(number) ** power;
 const bodyTileInches = 17.5;
-const strapTileInches = 9;
 
 function panelSurface() {
   const positions = [], uv = [], indices = [];
@@ -111,7 +117,6 @@ function basePanel() {
 
 add('Tapered body and gussets', panelSurface(), 'Body Leather');
 add('Base panel', basePanel(), 'Body Leather');
-add('Top zipper tape', new BoxGeometry(16.72,.08,.49), 'Zipper Tape', 0,11.49,0);
 
 function frontDepthAt(x, y, smooth = false) {
   const upper = profile.findIndex(([height]) => height > y);
@@ -198,92 +203,35 @@ function pocket(width, height, lower, radius) {
 
 add('Front patch pocket 10 by 6 inches', pocket(10,6,2.15,.94), 'Body Leather');
 
-function ribbon(points, width, thickness, steps = 56, tileInches = strapTileInches) {
-  const center = new CatmullRomCurve3(points.map(point => new Vector3(...point)));
-  const length = center.getLength();
-  const crossSection = [
-    [-.5, -.5, 0], [.5, -.5, width], [.5, .5, width + thickness],
-    [-.5, .5, 2 * width + thickness], [-.5, -.5, 2 * (width + thickness)],
-  ];
-  const stride = crossSection.length;
-  const positions = [], uv = [], indices = [];
-  for (let i = 0; i <= steps; i++) {
-    const t = i/steps;
-    const p = center.getPointAt(t);
-    const tangent = center.getTangentAt(t);
-    const across = new Vector3(0,0,1).cross(tangent).normalize();
-    const face = tangent.clone().cross(across).normalize();
-    for (const [lateral, normal, distance] of crossSection) {
-      const q = p.clone().addScaledVector(across, lateral*width).addScaledVector(face, normal*thickness);
-      positions.push(q.x,q.y,q.z);
-      uv.push(.37 + distance / tileInches, .22 + t * length / tileInches);
-    }
-    if (i < steps) for (let side = 0; side < stride - 1; side++) {
-      const a = i * stride + side;
-      const b = a + 1;
-      indices.push(a, b, a + stride, b, b + stride, a + stride);
-    }
+const materials = {
+  body: finishes['Body Leather'], strap: finishes['Strap Leather'],
+  hardware: finishes.Hardware, zipper: finishes['Zipper Tape'],
+};
+const spec = {
+  sku:'104', width:17, height:11.5, depth:4.5,
+  surface:(x,y)=>frontDepthAt(x,Math.min(11.49999,Math.max(0,y))),
+};
+carryHandles(tote,materials,{...spec,drop:3.5,spacing:6.8,rivets:[9.03,9.68]});
+shoulderStrap(tote,materials,spec);
+zipper(tote,materials,spec);
+
+if (process.argv.includes('--check')) {
+  const file = await readFile(output);
+  const { scene } = await new GLTFLoader().parseAsync(file.buffer.slice(file.byteOffset,file.byteOffset+file.length),'');
+  const saved = scene.children[0];
+  if (saved.userData.geometryRevision !== geometryRevision) {
+    throw new Error('Deluxe Tote geometry changed. Run npm run generate:model to rebuild the GLB.');
   }
-  indices.push(0,3,2,0,2,1);
-  const end = steps * stride;
-  indices.push(end,end+1,end+2,end,end+2,end+3);
-  const geometry = new BufferGeometry();
-  geometry.setAttribute('position',new Float32BufferAttribute(positions,3));
-  geometry.setAttribute('uv',new Float32BufferAttribute(uv,2));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-for (const [label, direction] of [['Front',1],['Back',-1]]) {
-  const band = [
-    [-3.4,8.7,1.41],[-3.4,10.2,1.03],[-3.44,11.65,.56],[-2.92,13.3,.47],
-    [-1.75,14.65,.45],[0,14.93,.45],[1.75,14.65,.45],[2.92,13.3,.47],
-    [3.44,11.65,.56],[3.4,10.2,1.03],[3.4,8.7,1.41],
-  ].map(([x,y,z]) => [x,y,z*direction]);
-  add(`${label} carry handle`,ribbon(band,.72,.15),'Strap Leather');
-  for (const x of [-3.4,3.4]) for (const [y,z] of [[9.03,1.44],[9.68,1.27]]) {
-    const rivet = add(`${label} handle rivet`,new SphereGeometry(.137,12,8),'Hardware',x,y,z*direction);
-    rivet.scale.z = .36;
+  const bounds = new Box3().setFromObject(saved,true);
+  if (!Number.isFinite(bounds.max.length()) || Math.abs(bounds.min.y) > .001*inches) {
+    throw new Error('Check the Deluxe Tote for invalid geometry or fittings below the base.');
   }
+  const required = new Set(['Tapered body and gussets','Front patch pocket 10 by 6 inches',
+    'Rounded buckle frame','Interlocking zipper teeth','Tapered shoulder pad']);
+  saved.traverse(node=>required.delete(node.userData.name));
+  if (required.size) throw new Error('Missing Deluxe Tote parts: '+[...required].join(', '));
+  console.log('Checked the saved Deluxe Tote geometry, hardware and floor alignment.');
+} else {
+  const buffer = await new GLTFExporter().parseAsync(tote,{binary:true});
+  await writeFile(output,Buffer.from(buffer));
 }
-
-for (const x of [-7.82,7.82]) {
-  add('Shoulder mounting tab',ribbon([[x*.92,7.7,-1.33],[x*.97,9.3,-1.01],[x,10.75,-.68]],.71,.14,18),'Strap Leather');
-  const ring = add('Shoulder attachment ring',new TorusGeometry(.31,.062,9,24),'Hardware',x,10.65,-.78);
-  ring.rotation.y = x < 0 ? .35 : -.35;
-  const rivet = add('Side tab rivet',new SphereGeometry(.136,12,8),'Hardware',x*.953,8.75,-1.25);
-  rivet.scale.z = .4;
-}
-const shoulderPath = [
-  [-7.82,10.65,-.83],[-8.16,8.8,-1.35],[-7.65,6.7,-2.15],[-6.35,4.7,-2.43],
-  [-4.1,2.5,-2.5],[-.6,1.05,-2.58],[3.2,.49,-2.64],[6.2,.54,-2.5],
-  [8.13,2.01,-1.77],[9.1,5.3,-.91],[8.95,8.45,-.7],[7.82,10.65,-.83],
-];
-add('Detachable shoulder strap',ribbon(shoulderPath,.86,.155,105),'Strap Leather');
-add('Shoulder pad',ribbon(shoulderPath.slice(3,7),1.19,.20,34),'Strap Leather');
-const buckle = new Group();
-buckle.name = 'Shoulder strap buckle';
-buckle.position.set(4.78,.52,-2.76);
-for (const [x,y,width,height] of [[-.57,0,.075,.95],[.57,0,.075,.95],[0,-.45,1.12,.075],[0,.45,1.12,.075],[0,0,.06,.89]]) {
-  const bar = new Mesh(new BoxGeometry(width,height,.09),finishes.Hardware);
-  bar.position.set(x,y,0);
-  buckle.add(bar);
-}
-tote.add(buckle);
-
-const teeth = [];
-const tooth = new RoundedBoxGeometry(.075, .058, .115, 1, .013);
-tooth.deleteAttribute('uv');
-const indexedTooth = mergeVertices(tooth);
-for (let i = 0; i < 118; i++) {
-  const row = i % 2 ? -.016 : .016;
-  teeth.push(indexedTooth.clone().translate(-8.15 + i * .1393, 11.55, row));
-}
-add('Zipper teeth',mergeGeometries(teeth),'Hardware');
-add('Zipper slider',new BoxGeometry(.37,.11,.29),'Hardware',8.02,11.62,0);
-add('Leather zipper pull',ribbon([[8.02,11.65,0],[8.51,11.38,.14],[8.94,10.83,.23],[9.02,10.53,.23]],.29,.095,16,bodyTileInches),'Body Leather');
-
-const exporter = new GLTFExporter();
-const buffer = await exporter.parseAsync(tote,{binary:true});
-await writeFile(new URL('../site/assets/models/104-deluxe-tote.glb',import.meta.url),Buffer.from(buffer));
