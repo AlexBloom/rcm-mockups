@@ -3,7 +3,8 @@ import {
   BoxGeometry, BufferGeometry, CatmullRomCurve3, Color, Float32BufferAttribute,
   Group, Mesh, MeshStandardMaterial, SphereGeometry, TorusGeometry, Vector3,
 } from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 
 // The exporter reads its binary blob through FileReader in browsers.
@@ -52,16 +53,26 @@ const profile = [
 ];
 const sides = 72;
 const signedPow = (number, power) => Math.sign(number) * Math.abs(number) ** power;
+const bodyTileInches = 17.5;
+const strapTileInches = 9;
 
 function panelSurface() {
   const positions = [], uv = [], indices = [];
   for (const [height, halfWidth, halfDepth, roundness] of profile) {
+    const ring = [];
+    let distance = 0;
     for (let step = 0; step <= sides; step++) {
       const angle = (step / sides) * Math.PI * 2 - Math.PI / 2;
       const x = halfWidth * signedPow(Math.sin(angle), roundness);
       const z = halfDepth * signedPow(Math.cos(angle), roundness);
+      const previous = ring.at(-1);
+      if (previous) distance += Math.hypot(x - previous.x, z - previous.z);
+      ring.push({ x, z, distance });
+    }
+    // Two mirrored spans join at the side seam. Arc length keeps grain even around each ring.
+    for (const { x, z, distance: alongRing } of ring) {
       positions.push(x, height, z);
-      uv.push(step / sides, height / 11.5);
+      uv.push(.08 + 2 * alongRing / distance, .1 + height / bodyTileInches);
     }
   }
   for (let ring = 0; ring < profile.length - 1; ring++) {
@@ -87,7 +98,7 @@ function basePanel() {
     const x = signedPow(Math.sin(angle), roundness);
     const z = signedPow(Math.cos(angle), roundness);
     positions.push(x * halfWidth, y, z * halfDepth);
-    uvs.push(.5 + x / 2, .5 + z / 2);
+    uvs.push(.5 + x * halfWidth / bodyTileInches, .5 + z * halfDepth / bodyTileInches);
     indices.push(0,(step + 1) % sides + 1,step + 1);
   }
   const geometry = new BufferGeometry();
@@ -147,7 +158,7 @@ function pocket(width, height, lower, radius) {
       const mouthOffset = openingDepth - frontDepthAt(x, top, true);
       const z = frontDepthAt(x, y, true) + mouthOffset + .09;
       positions.push(x, y, z);
-      uvs.push(x / width + .5, (y - lower) / height);
+      uvs.push(.65 + x / bodyTileInches, .29 + (y - lower) / bodyTileInches);
       if (row > 0 && column < columns) {
         const a = (row - 1) * stride + column;
         const b = a + stride;
@@ -187,8 +198,14 @@ function pocket(width, height, lower, radius) {
 
 add('Front patch pocket 10 by 6 inches', pocket(10,6,2.15,.94), 'Body Leather');
 
-function ribbon(points, width, thickness, steps = 56) {
+function ribbon(points, width, thickness, steps = 56, tileInches = strapTileInches) {
   const center = new CatmullRomCurve3(points.map(point => new Vector3(...point)));
+  const length = center.getLength();
+  const crossSection = [
+    [-.5, -.5, 0], [.5, -.5, width], [.5, .5, width + thickness],
+    [-.5, .5, 2 * width + thickness], [-.5, -.5, 2 * (width + thickness)],
+  ];
+  const stride = crossSection.length;
   const positions = [], uv = [], indices = [];
   for (let i = 0; i <= steps; i++) {
     const t = i/steps;
@@ -196,19 +213,19 @@ function ribbon(points, width, thickness, steps = 56) {
     const tangent = center.getTangentAt(t);
     const across = new Vector3(0,0,1).cross(tangent).normalize();
     const face = tangent.clone().cross(across).normalize();
-    [[-.5,-.5],[.5,-.5],[.5,.5],[-.5,.5]].forEach(([lateral, normal], side) => {
+    for (const [lateral, normal, distance] of crossSection) {
       const q = p.clone().addScaledVector(across, lateral*width).addScaledVector(face, normal*thickness);
       positions.push(q.x,q.y,q.z);
-      uv.push(side/4, t);
-    });
-    if (i < steps) for (let side = 0; side < 4; side++) {
-      const a = i*4+side;
-      const b = i*4+(side+1)%4;
-      indices.push(a,b,a+4,b,b+4,a+4);
+      uv.push(.37 + distance / tileInches, .22 + t * length / tileInches);
+    }
+    if (i < steps) for (let side = 0; side < stride - 1; side++) {
+      const a = i * stride + side;
+      const b = a + 1;
+      indices.push(a, b, a + stride, b, b + stride, a + stride);
     }
   }
   indices.push(0,3,2,0,2,1);
-  const end = steps*4;
+  const end = steps * stride;
   indices.push(end,end+1,end+2,end,end+2,end+3);
   const geometry = new BufferGeometry();
   geometry.setAttribute('position',new Float32BufferAttribute(positions,3));
@@ -256,12 +273,16 @@ for (const [x,y,width,height] of [[-.57,0,.075,.95],[.57,0,.075,.95],[0,-.45,1.1
 tote.add(buckle);
 
 const teeth = [];
+const tooth = new RoundedBoxGeometry(.075, .058, .115, 1, .013);
+tooth.deleteAttribute('uv');
+const indexedTooth = mergeVertices(tooth);
 for (let i = 0; i < 118; i++) {
-  teeth.push(new BoxGeometry(.075,.058,.147).translate(-8.15+i*.1393,11.55,0));
+  const row = i % 2 ? -.016 : .016;
+  teeth.push(indexedTooth.clone().translate(-8.15 + i * .1393, 11.55, row));
 }
 add('Zipper teeth',mergeGeometries(teeth),'Hardware');
 add('Zipper slider',new BoxGeometry(.37,.11,.29),'Hardware',8.02,11.62,0);
-add('Leather zipper pull',ribbon([[8.02,11.65,0],[8.51,11.38,.14],[8.94,10.83,.23],[9.02,10.53,.23]],.29,.095,16),'Body Leather');
+add('Leather zipper pull',ribbon([[8.02,11.65,0],[8.51,11.38,.14],[8.94,10.83,.23],[9.02,10.53,.23]],.29,.095,16,bodyTileInches),'Body Leather');
 
 const exporter = new GLTFExporter();
 const buffer = await exporter.parseAsync(tote,{binary:true});

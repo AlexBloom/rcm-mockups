@@ -1,13 +1,6 @@
 import { viewLabels } from './catalog.js';
 
-export function logoImprint(selection, artwork, mark) {
-  if (!artwork || !mark) return '';
-  const { x, y, size } = mark;
-  return `<foreignObject x="${x - size / 2}" y="${y - size / 2}" width="${size}" height="${size}">
-    <div xmlns="http://www.w3.org/1999/xhtml" class="logo-imprint ${selection.finish}"
-      style="--artwork: url('${artwork.url}')"></div>
-  </foreignObject>`;
-}
+import { logoProof } from './logo-proof.js';
 
 function shoulders([left, top, right, bottom], front) {
   const edge = right - left;
@@ -49,9 +42,6 @@ export function catalogProof(product, view, materials, selection, artwork, id) {
   const shoulder = features.includes('shoulder') && shoulders(art.bounds, view === 'front');
   const layers = art.layers.map(([type, path], index) => ({ type, path, key: `${id}-part-${index}` }));
   const fabricTypes = ['body','panel','strap','pull'];
-  const stamp = product.placements.find(place => place.id === selection.placement && place.view === view);
-  const alternate = art.marks.find(([placement]) => String(placement) === selection.placement);
-  const mark = stamp ?? (alternate && { x: left + (right-left)*alternate[1], y: top + (bottom-top)*alternate[2], size: 55 });
   const fill = ({ type, key, path }) => {
     if (type === 'stitch' || type === 'detail') {
       const dashed = type === 'stitch' ? ' stroke-dasharray="2.6 2.2"' : '';
@@ -78,7 +68,7 @@ export function catalogProof(product, view, materials, selection, artwork, id) {
     : features.includes('zip') ? `M${left+12} ${top+2}H${right-12}` : null;
   const [pullX, pullY] = art.slider ?? [];
   const slider = art.slider ? `M${pullX} ${pullY - 1}L${pullX + (view === 'back' ? -5 : 5)} ${top + 1}` : null;
-  return `<svg class="tote-proof" viewBox="0 0 640 480" role="img"
+  return `<svg class="tote-proof" viewBox="0 0 640 480" role="${id === 'preview' && artwork ? 'group' : 'img'}"
     aria-label="${viewLabels[view]} of ${product.name}" xmlns="http://www.w3.org/2000/svg">
     <defs>
       ${layers.filter(layer => fabricTypes.includes(layer.type)).map(layer =>
@@ -103,6 +93,6 @@ export function catalogProof(product, view, materials, selection, artwork, id) {
       <path d="${slider}" fill="none" stroke="${metal}" stroke-width="2.9" stroke-linecap="round"/>` : ''}
     ${(art.rivets ?? []).map(rivet).join('')}
     ${features.includes('split') || features.includes('chain') ? keychain(features[0], art.bounds, view, metal) : ''}
-    ${logoImprint(selection, artwork, mark)}
+    <g class="logo-layer">${logoProof(product, view, selection, artwork, id === 'preview')}</g>
   </svg>`;
 }

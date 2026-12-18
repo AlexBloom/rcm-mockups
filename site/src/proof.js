@@ -1,5 +1,6 @@
 import { geometry } from './geometry.js';
-import { catalogProof, logoImprint } from './catalog-proof.js';
+import { catalogProof } from './catalog-proof.js';
+import { logoProof } from './logo-proof.js';
 
 export const views = { front: 'Front', back: 'Back', interior: 'Interior pocket' };
 
@@ -16,7 +17,6 @@ export function proof(product, view, materials, selection, artwork, id = 'previe
   const front = view === 'front';
   const interior = view === 'interior';
   const { body, strap, hardware, zipper } = materials;
-  const mark = product.placements.find(option => option.id === selection.placement);
   const ref = part => `url(#${id}-${part})`;
   const shoulder = geometry.shoulder;
   const surfaces = interior ? { pocket: art.pocket } : {
@@ -57,7 +57,7 @@ export function proof(product, view, materials, selection, artwork, id = 'previe
       ${rivets(shoulderRivets)}
     </g>`;
 
-  return `<svg viewBox="0 0 640 480" class="tote-proof" role="img" aria-label="${views[view]} of the Deluxe Tote"
+  return `<svg viewBox="0 0 640 480" class="tote-proof" role="${id === 'preview' && artwork ? 'group' : 'img'}" aria-label="${views[view]} of the Deluxe Tote"
     xmlns="http://www.w3.org/2000/svg">
     <defs>
       ${clips}
@@ -96,6 +96,6 @@ export function proof(product, view, materials, selection, artwork, id = 'previe
       stroke-linecap="round" stroke-dasharray="3.1 2.5"/>
     ${view === 'back' ? shoulderAssembly : ''}
     ${interior ? '' : surface('handle', surfaces.handle, strap, '#27221c') + rivets(handleRivets)}
-    ${mark.view === view ? logoImprint(selection, artwork, { ...mark, size: interior ? 74 : 56 }) : ''}
+    <g class="logo-layer">${logoProof(product, view, selection, artwork, id === 'preview')}</g>
   </svg>`;
 }
