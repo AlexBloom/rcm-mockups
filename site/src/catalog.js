@@ -1,5 +1,7 @@
 import { catalogArt } from './catalog-art.js';
+import { logoZones } from './logo-zones.js';
 import { productSpecs } from './products.js';
+import { defaultLayoutFor, logoBox } from './logo-layout.js';
 
 const swatch = (id, name, color) => ({
   id, name, color,
@@ -56,24 +58,12 @@ const deluxe = {
     { id: 'black', name: 'Black', color: '#292727' },
     { id: 'tan', name: 'Tan', color: '#ab8c6c' },
   ],
-  placements: [
-    { id: '1', name: 'Front · above pocket', view: 'front', x: 320, y: 185 },
-    { id: '2', name: 'Front pocket · top center', view: 'front', x: 320, y: 235 },
-    { id: '3', name: 'Front pocket · lower right', view: 'front', x: 418, y: 351 },
-    { id: '4', name: 'Back · upper center', view: 'back', x: 320, y: 185 },
-    { id: '5', name: 'Interior pocket · top center', view: 'interior', x: 320, y: 159 },
-  ],
   finishes: [
     { id: 'deboss', name: 'Blind deboss' },
     { id: 'black-foil', name: 'Black foil' },
     { id: 'gold-foil', name: 'Gold foil' },
     { id: 'silver-foil', name: 'Silver foil' },
   ],
-};
-
-deluxe.defaults = {
-  body: 'NE14', strap: 'WB01', hardware: 'brass', zipper: 'black',
-  placement: '1', finish: 'deboss', quantity: deluxe.minimum,
 };
 
 const leatherFamilies = [
@@ -96,6 +86,45 @@ const leatherFamilies = [
 export const viewLabels = {
   front: 'Front', back: 'Back', interior: 'Interior pocket', inside: 'Inside',
   outside: 'Outside (open)', end: 'End', vertical: 'Vertical', horizontal: 'Horizontal',
+};
+
+const deluxePlacementNames = {
+  '1': 'Front · above pocket',
+  '2': 'Front pocket · top center',
+  '3': 'Front pocket · lower right',
+  '4': 'Back · upper center',
+  '5': 'Interior pocket · top center',
+};
+
+function placementsFor(sku, dimensions, boundsByView) {
+  const seen = new Set();
+  const maxWidthInches = 4;
+  const maxHeightInches = 5;
+  return Object.entries(logoZones[sku]).flatMap(([view, zones]) => {
+    const [left, top, right, bottom] = boundsByView[view];
+    const [width, height] = dimensions[view].match(/\d+(?:\.\d+)?/g).map(Number);
+    const unitsPerInch = Math.max((right - left) / width, (bottom - top) / height);
+    return zones.map(([number, x, y, width, height, anchorX, anchorY]) => {
+      const catalogId = String(number);
+      const id = seen.has(catalogId) ? `${catalogId}-${view}` : catalogId;
+      seen.add(catalogId);
+      return {
+        id, catalogId, view, unitsPerInch, maxWidthInches, maxHeightInches, box: { x, y, width, height },
+        anchor: { x:anchorX,y:anchorY },
+        name: sku === '104' ? deluxePlacementNames[id] : `${viewLabels[view]} · Location ${number}`,
+      };
+    });
+  });
+}
+
+deluxe.placements = placementsFor('104', deluxe.viewDimensions, {
+  front: [84, 129, 555.11, 447.69],
+  back: [84, 129, 555.11, 447.69],
+  interior: [136.50, 120, 503.60, 340.26],
+});
+deluxe.defaults = {
+  body: 'NE14', strap: 'WB01', hardware: 'brass', zipper: 'black',
+  placement: '1', logoLayout: defaultLayoutFor(deluxe.placements[0]), finish: 'deboss', quantity: deluxe.minimum,
 };
 
 const dimension = ([width, height]) => `${width}″ W × ${height}″ H`;
@@ -126,13 +155,8 @@ function makeProduct(spec) {
       : dimension(size);
     return [view, width];
   }));
-  const placements = Object.entries(art).flatMap(([view, drawing]) => drawing.marks.map(([id, fx, fy]) => {
-    const [left, top, right, bottom] = drawing.bounds;
-    const x = left + fx * (right - left);
-    const y = top + fy * (bottom - top);
-    const size = Math.min(category === 'Accessories' && Number(sku) >= 19 ? 66 : 76, (right - left) * .29, (bottom - top) * .36);
-    return { id: String(id), name: `${viewLabels[view]} · Location ${id}`, view, x, y, size };
-  })).filter((placement, index, all) => all.findIndex(option => option.id === placement.id) === index);
+  const placements = placementsFor(sku, viewDimensions,
+    Object.fromEntries(Object.entries(art).map(([view, drawing]) => [view, drawing.bounds])));
   return {
     sku, name, category, minimum, currency: deluxe.currency, dieFee: deluxe.dieFee,
     tiers: tiersFor(sku, minimum, prices), finishes: deluxe.finishes,
@@ -141,7 +165,7 @@ function makeProduct(spec) {
     materialLabels: { strap: sku === '16' ? 'Handle leather' : 'Strap leather' },
     quoteOnlyFamilies: sku === '12' ? ['AD','CS'] : [],
     defaults: {
-      body, quantity: minimum, finish: 'deboss', placement: '1',
+      body, quantity: minimum, finish: 'deboss', placement: '1', logoLayout: defaultLayoutFor(placements.find(zone=>zone.id==='1')),
       ...(straps.length ? { strap: choices.find(choice => /^WB/.test(choice) && choice !== body) ?? choices[1] } : {}),
       ...(hardware.length ? { hardware: choices.find(choice => ['brass','nickel'].includes(choice)) } : {}),
       ...(zippers.length ? { zipper: choices.at(-1) } : {}),
@@ -185,13 +209,22 @@ export function estimate(product, selection, hasLogo) {
   };
 }
 
-export function configuration(product, selection, artworkName) {
-  const { finish, placement, ...options } = selection;
+export function configuration(product, selection, artwork) {
+  const { finish, placement, logoLayout, ...options } = selection;
+  const zone = product.placements.find(option => option.id === placement);
+  const frame = artwork && logoBox(zone, artwork.aspect, logoLayout);
   return {
     schemaVersion: 1,
     sku: product.sku,
     ...options,
-    branding: artworkName ? { finish, placement, artworkName } : null,
+    branding: artwork ? {
+      finish, placement: zone.catalogId, artworkName: artwork.name,
+      layout: {
+        view: zone.view,
+        space: 'proof-640x480',
+        ...Object.fromEntries(Object.entries(frame).map(([key, value]) => [key, Number(value.toFixed(2))])),
+      },
+    } : null,
     context: 'quote',
   };
 }

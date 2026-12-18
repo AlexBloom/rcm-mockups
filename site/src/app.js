@@ -1,6 +1,9 @@
 import { products, getProduct, viewLabels, resolveMaterials, estimate, configuration, usd } from './catalog.js';
 import { proof } from './proof.js';
 import { loadArtwork } from './artwork.js';
+import { bindLogoEditor } from './logo-editor.js';
+import { layoutAt, layoutOnView, logoBox, logoMeasurements, minimumLogoScale, moveToZone, zoneOnView } from './logo-layout.js';
+import { logoProof } from './logo-proof.js';
 
 const iconPaths = {
   arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
@@ -9,6 +12,7 @@ const iconPaths = {
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   reset: '<path d="M4 11a8 8 0 1 1 2 6m-2-11v5h5"/>',
   print: '<path d="M7 8V4h10v4M7 16H4V9h16v7h-3M7 13h10v7H7z"/>',
+  download: '<path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
   check: '<path d="m5 12 4 4 10-10"/>',
 };
 const icon = name => `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
@@ -25,6 +29,7 @@ let view = product.views[0];
 let artwork = null;
 let uploadVersion = 0;
 let modelViewer;
+let modelLoading;
 let show3d = false;
 
 const selectOptions = options => options.map(option => `<option value="${option.id}">${option.name}</option>`).join('');
@@ -67,30 +72,29 @@ root.innerHTML = `
             ${product.views.map(id => `<button type="button" data-view="${id}" aria-pressed="${id === view}">${viewLabels[id]}</button>`).join('')}
           </div>
           <div class="preview-actions">
-            ${isDeluxe ? '<button type="button" class="toggle-3d" aria-controls="model-preview" aria-pressed="false">3D preview</button>' : ''}
+            <div class="mode-group view-group" role="group" aria-label="Preview mode">
+              <button type="button" data-mode="2d" aria-controls="proof" aria-pressed="true">2D</button>
+              <button type="button" data-mode="3d" aria-controls="model-preview" aria-pressed="false">3D</button>
+            </div>
             <button type="button" class="icon-button reset" title="Reset configuration" aria-label="Reset configuration">${icon('reset')}</button>
           </div>
         </div>
-        ${isDeluxe ? '<p id="model-error" class="error" role="status"></p>' : ''}
+        <p id="model-error" class="error" role="status"></p>
         <div id="proof"></div>
-        ${isDeluxe ? `
-          <section id="model-preview" aria-label="Deluxe Tote 3D exploration" hidden>
+        <p class="logo-guide" id="logo-guide" hidden></p>
+          <section id="model-preview" aria-label="${product.name} 3D preview" hidden>
             <div id="model-viewport"></div>
             <p id="model-status" role="status"></p>
             <div id="model-tools" hidden>
-              <div class="model-settings">
-                <label>Lighting <select id="lighting-preset">
-                  <option value="studio">Studio</option><option value="daylight">Soft daylight</option><option value="edge">Side light</option>
-                </select></label>
-                <label>Key intensity <input id="key-intensity" type="range" min=".4" max="3.4" step=".1" value="2.1"></label>
-                <button class="text-button reset-camera" type="button">${icon('reset')} Reset view</button>
-              </div>
               <div class="model-download">
-                <small>Drag to rotate. Zoom to inspect. Use the 2D proof for logo placement.</small>
-                <button type="button" class="text-button download-model">Download GLB</button>
+                <small>Drag to rotate. Zoom to inspect. Move and resize your logo in 2D.</small>
+                <div class="model-actions">
+                  <button class="text-button reset-camera" type="button">${icon('reset')} Reset view</button>
+                  <button type="button" class="text-button download-model">${icon('download')} Download screenshot</button>
+                </div>
               </div>
             </div>
-          </section>` : ''}
+          </section>
         <div class="preview-caption">
           <span><i aria-hidden="true"></i> <span id="view-label"></span></span>
           <span id="view-dimensions"></span>
@@ -108,7 +112,7 @@ root.innerHTML = `
     </section>
     <section class="configuration" aria-labelledby="customize-title">
       <div class="panel">
-        <div class="panel-header"><h2 id="customize-title">Customize your tote</h2></div>
+        <div class="panel-header"><h2 id="customize-title">Customize your ${product.category === 'Totes' ? 'tote' : 'product'}</h2></div>
         <fieldset class="config-section">
           <legend class="sr-only">Body leather</legend>
           <div class="control-heading"><h3>Body leather</h3><span id="body-selected"></span></div>
@@ -133,6 +137,9 @@ root.innerHTML = `
             <div class="brand-fields">
               <label>Logo finish<select name="finish">${selectOptions(product.finishes)}</select></label>
               <label>Logo placement<select name="placement">${selectOptions(product.placements)}</select></label>
+              <label class="size-field"><span>Logo size <output id="logo-size-output" for="logo-size"></output></span>
+                <input id="logo-size" type="range" min="${minimumLogoScale * 100}" max="100" step="1">
+              </label>
             </div>
             <p class="muted">One placement · One-time ${usd(product.dieFee)} logo die fee.</p>
           </div>
@@ -183,20 +190,76 @@ function setView(next) {
   for (const button of root.querySelectorAll('[data-view]')) {
     button.setAttribute('aria-pressed', String(button.dataset.view === view));
   }
-  get('#view-label').textContent = show3d ? '3D exploration'
-    : ['front', 'back'].includes(view) ? `${viewLabels[view]} view` : viewLabels[view];
-  get('#view-dimensions').textContent = show3d ? product.details.Body : product.viewDimensions[view];
+  get('#view-label').textContent = `${viewLabels[view]}${['front','back'].includes(view) ? ' view' : ''}${show3d ? ' · 3D' : ''}`;
+  get('#view-dimensions').textContent = product.viewDimensions[view];
+  if (show3d) modelViewer?.setView(view);
   renderProof();
 }
 
+function activeZone() {
+  return product.placements.find(option => option.id === selection.placement);
+}
+
+function updateModel() {
+  if (!modelViewer) return;
+  modelViewer.setMaterials(resolveMaterials(product, selection));
+  const zone = activeZone();
+  const zones = [zone, ...product.placements.filter(option => option !== zone && option.catalogId === zone.catalogId)];
+  const placements = artwork ? zones.map(option => ({ zone:option,
+    box:logoBox(option,artwork.aspect,layoutOnView(product,option,artwork,selection)) })) : [];
+  modelViewer.setArtwork(artwork, placements, selection.finish);
+}
+
 function renderProof() {
-  const materials = resolveMaterials(product, selection);
   if (show3d) {
-    modelViewer?.setMaterials(materials);
+    updateModel();
   } else {
-    proofArea.innerHTML = proof(product, view, materials, selection, artwork);
+    proofArea.innerHTML = proof(product, view, resolveMaterials(product, selection), selection, artwork);
+  }
+  const guide = get('#logo-guide');
+  guide.hidden = !artwork || show3d;
+  guide.innerHTML = artwork && zoneOnView(product, selection.placement, view)
+    ? '<span class="logo-guide-idle">Select your logo to move or resize it.</span><span class="logo-guide-active">Drag your logo into a numbered area or onto a view tab. Drag a corner to resize.</span>'
+    : 'Choose a logo placement to edit it on this view.';
+  updateLogoIndicators();
+  updateLogoSize();
+}
+
+function updateLogoIndicators() {
+  for (const button of root.querySelectorAll('[data-view]')) {
+    button.classList.toggle('has-logo', Boolean(artwork && zoneOnView(product, selection.placement, button.dataset.view)));
   }
 }
+
+function updateLogoSize() {
+  if (!artwork) return;
+  const zone = zoneOnView(product, selection.placement, view) ?? activeZone();
+  const layout = layoutOnView(product, zone, artwork, selection);
+  get('#logo-size').value = Math.round(layout.scale * 100);
+  get('#logo-size-output').value = logoMeasurements(zone, logoBox(zone, artwork.aspect, layout));
+}
+
+function selectLogoZone(zone, layout, { keepView = false } = {}) {
+  const focused = document.activeElement;
+  const moveFocused = focused?.hasAttribute('data-logo-move');
+  const zoneFocused = focused?.dataset.logoZone;
+  selection.placement = zone.id;
+  selection.logoLayout = layout;
+  get('[name=placement]').value = zone.id;
+  updateLogoSize();
+  if (!keepView && zone.view !== view) {
+    setView(zone.view);
+  } else if (show3d) {
+    updateModel();
+  } else {
+    get('.logo-layer').innerHTML = logoProof(product, view, selection, artwork, true);
+    updateLogoIndicators();
+  }
+  if (moveFocused) get('[data-logo-move]')?.focus({ preventScroll: true });
+  if (zoneFocused) get(`[data-logo-zone="${zoneFocused}"]`)?.focus({ preventScroll: true });
+}
+
+const logoEditor = bindLogoEditor(proofArea, get('.view-group'), () => ({ product, view, artwork, selection }), selectLogoZone);
 
 function renderSelection() {
   const { body, strap } = resolveMaterials(product, selection);
@@ -235,6 +298,8 @@ function refreshArtwork(next) {
   artwork = next;
   get('#artwork-error').hidden = true;
   renderSelection();
+  if (next && !show3d) logoEditor.show(4000);
+  else logoEditor.hide();
 }
 
 function reset() {
@@ -260,9 +325,11 @@ function summaryRows() {
     ['Quantity', selection.quantity.toLocaleString('en-US')],
   ];
   if (artwork) {
+    const zone = activeZone();
     rows.push(['Logo', artwork.name],
       ['Finish', product.finishes.find(finish => finish.id === selection.finish).name],
-      ['Placement', product.placements.find(placement => placement.id === selection.placement).name]);
+      ['Placement', zone.name],
+      ['Logo size', logoMeasurements(zone, logoBox(zone, artwork.aspect, selection.logoLayout))]);
   }
   rows.push(['Estimated subtotal', cost.total === null ? 'By quote' : usd(cost.total)]);
   return rows;
@@ -289,7 +356,7 @@ function quote() {
   const lines = rows.map(row => row.join(': '));
   const message = ['Hello River City Manufacturing,', '', `I’d like a quote for ${product.sku} ${product.name} with the following configuration.`, '', ...lines, '', 'Thank you.'].join('\n');
   quoteEmail.href = `mailto:info@rivercityleather.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
-  const detail = configuration(product, selection, artwork?.name);
+  const detail = configuration(product, selection, artwork);
   root.dispatchEvent(new CustomEvent('rcm:quote-request', { bubbles: true, detail }));
   publishToParent({ type: 'rcm:quote-request', configuration: detail });
   if (document.body.classList.contains('embed')) {
@@ -316,37 +383,44 @@ async function printProof() {
   window.print();
 }
 
-async function toggleModel() {
-  show3d = !show3d;
-  const button = get('.toggle-3d');
+async function setMode(mode) {
+  show3d = mode === '3d';
+  logoEditor.hide();
   const status = get('#model-status');
-  button.setAttribute('aria-pressed', String(show3d));
+  for (const button of root.querySelectorAll('[data-mode]')) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
   get('#model-preview').hidden = !show3d;
   get('#model-error').textContent = '';
-  get('.view-group').hidden = show3d;
   proofArea.hidden = show3d;
   setView(view);
   if (!show3d) return;
   if (modelViewer) {
     modelViewer.resize();
+    get('#model-tools').hidden = false;
+    status.textContent = '';
     return;
   }
 
-  button.disabled = true;
-  status.textContent = 'Loading the Deluxe Tote model…';
+  status.textContent = 'Loading the 3D model…';
   try {
-    const viewerUrl = new URL('./3d/viewer.js', import.meta.url);
-    viewerUrl.search = new URL(import.meta.url).search;
-    const { createDeluxeViewer } = await import(viewerUrl.href);
-    modelViewer = await createDeluxeViewer(get('#model-viewport'));
-    modelViewer.setMaterials(resolveMaterials(product, selection));
+    if (!modelLoading) {
+      const viewerUrl = new URL('./3d/viewer.js', import.meta.url);
+      viewerUrl.search = new URL(import.meta.url).search;
+      modelLoading = import(viewerUrl.href).then(({ createProductViewer }) => createProductViewer(get('#model-viewport'),product));
+    }
+    modelViewer = await modelLoading;
     get('#model-tools').hidden = false;
     status.textContent = '';
-  } catch {
-    await toggleModel();
-    get('#model-error').textContent = '3D could not load in this browser. The 2D proof is available below.';
-  } finally {
-    button.disabled = false;
+    if (!show3d) return;
+    modelViewer.setView(view);
+    modelViewer.resize();
+    updateModel();
+  } catch (error) {
+    console.error(error);
+    modelLoading = null;
+    if (show3d) {
+      await setMode('2d');
+      get('#model-error').textContent = '3D could not load in this browser. The 2D proof is available below.';
+    }
   }
 }
 
@@ -354,12 +428,12 @@ async function downloadModel(button) {
   if (!modelViewer) return;
   const status = get('#model-status');
   button.disabled = true;
-  status.textContent = 'Preparing GLB…';
+  status.textContent = 'Preparing screenshot…';
   try {
-    await modelViewer.download();
+    await modelViewer.downloadScreenshot();
     status.textContent = '';
   } catch {
-    status.textContent = 'The GLB could not be exported. Try again after the materials load.';
+    status.textContent = 'The screenshot could not be saved. Try again after the materials load.';
   } finally {
     button.disabled = false;
   }
@@ -375,7 +449,7 @@ root.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
   if (button.dataset.view) setView(button.dataset.view);
-  if (button.matches('.toggle-3d')) void toggleModel();
+  if (button.dataset.mode && (button.dataset.mode === '3d') !== show3d) void setMode(button.dataset.mode);
   if (button.matches('.reset-camera')) modelViewer?.resetCamera();
   if (button.matches('.download-model')) void downloadModel(button);
   if (button.dataset.step) setQuantity(selection.quantity + Number(button.dataset.step));
@@ -399,8 +473,9 @@ root.addEventListener('change', async event => {
     window.location.assign(pageUrl);
     return;
   }
-  if (input.id === 'lighting-preset') {
-    if (modelViewer) get('#key-intensity').value = modelViewer.setLighting(input.value);
+  if (input.name === 'placement') {
+    const zone = product.placements.find(option => option.id === input.value);
+    selectLogoZone(zone, moveToZone(activeZone(), zone, artwork.aspect, selection.logoLayout));
     return;
   }
   if (!input.name && input !== upload) return;
@@ -416,7 +491,7 @@ root.addEventListener('change', async event => {
         return;
       }
       refreshArtwork(next);
-      setView(product.placements.find(placement => placement.id === selection.placement).view);
+      setView(activeZone().view);
     } catch (error) {
       if (version !== uploadVersion) return;
       const message = get('#artwork-error');
@@ -431,9 +506,13 @@ root.addEventListener('change', async event => {
   }
   selection[input.name] = input.value;
   renderSelection();
-  if (input.name === 'placement') setView(product.placements.find(placement => placement.id === selection.placement).view);
 });
-get('#key-intensity')?.addEventListener('input', event => modelViewer?.setKey(Number(event.target.value)));
+get('#logo-size').addEventListener('input', event => {
+  const zone = zoneOnView(product, selection.placement, view) ?? activeZone();
+  const current = logoBox(zone, artwork.aspect, layoutOnView(product, zone, artwork, selection));
+  selectLogoZone(zone, layoutAt(zone, artwork.aspect, current.x + current.width / 2,
+    current.y + current.height / 2, Number(event.target.value) / 100));
+});
 quantity.addEventListener('input', () => setQuantity(quantity.valueAsNumber, false));
 
 reset();

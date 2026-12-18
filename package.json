@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "python3 -m http.server --bind 127.0.0.1 --directory dist",
     "build": "node scripts/build.mjs",
-    "check": "node --check site/src/app.js && node --check site/src/catalog.js && node --check site/src/proof.js && node --check site/src/catalog-proof.js && node --check site/src/3d/viewer.js && node --check site/embed.js && npm run build",
+    "check": "node --check site/src/app.js && node --check site/src/catalog.js && node --check site/src/proof.js && node --check site/src/catalog-proof.js && node --check site/src/3d/viewer.js && node --check site/src/3d/catalog-model.js && node --check site/src/3d/logo-stamp.js && node --check site/embed.js && node scripts/check-logo-zones.mjs && npm run build",
     "generate:model": "node scripts/generate-deluxe-model.mjs"
   },
   "dependencies": {
